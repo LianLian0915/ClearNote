@@ -99,6 +99,12 @@ const ui = {
     newListName: '',
     newListColor: LIST_COLORS[0],
   },
+  migrationImportMode: 'merge',
+  pendingImport: null,
+  lastExportResult: null,
+  showPasteImport: false,
+  pasteImportText: '',
+  importPathValue: '',
 };
 
 function getAllKnownTags() {
@@ -1342,11 +1348,15 @@ function renderModal() {
 
   if (ui.modal === 'settings') {
     const s = ui.state?.settings || {};
+    const exp = ui.lastExportResult;
+    const pend = ui.pendingImport;
+    const modeLabel = ui.migrationImportMode === 'replace' ? '覆盖' : '合并';
+    const canPathIo = ui.transport?.mode === 'mcp-app' || ui.transport?.mode === 'standalone';
     return `
       <div class="backdrop" id="modal-backdrop">
-        <div class="modal">
+        <div class="modal" style="max-width:520px">
           <div class="modal-head">
-            <span>设置与数据备份</span>
+            <span>设置与跨电脑迁移</span>
             <button type="button" class="icon-btn" id="modal-close-btn">${ICONS.x}</button>
           </div>
           <div class="modal-body">
@@ -1373,12 +1383,67 @@ function renderModal() {
               </div>
             </div>
             <div class="insp-field">
-              <span class="insp-label">备份与导出</span>
-              <div class="pill-group">
-                <button type="button" class="btn-secondary" id="btn-export-json">导出 JSON 备份</button>
-                <button type="button" class="btn-secondary" id="btn-export-md">导出今日 Markdown</button>
-                <button type="button" class="btn-secondary" id="btn-import-json">导入 JSON</button>
-                <input type="file" id="import-json-file" accept=".json,application/json" class="sr-only" />
+              <span class="insp-label">跨电脑整包导出与导入</span>
+              <div class="migration-box">
+                <div class="pill-group">
+                  <button type="button" class="btn-primary" id="btn-export-bundle">导出完整迁移包 (.clearnote.json)</button>
+                  <button type="button" class="btn-secondary" id="btn-export-md">导出今日 Markdown</button>
+                </div>
+                ${exp ? `
+                  <div class="migration-result" id="migration-export-result">
+                    <div style="font-weight:600;color:var(--success)">✓ 迁移包已生成（${exp.summary.lists} 清单 / ${exp.summary.tasks} 任务 / ${exp.summary.notes} 笔记 / ${exp.summary.pomodoroLog} 番茄记录）</div>
+                    ${exp.savedPath ? `<div>已保存到本机：<code>${escapeHtml(exp.savedPath)}</code></div>` : `<div>文件名：<code>${escapeHtml(exp.filename)}</code>（已触发浏览器下载）</div>`}
+                    <div class="pill-group">
+                      ${exp.savedPath ? `<button type="button" class="btn-secondary" id="btn-copy-export-path" style="height:26px;font-size:11.5px">复制路径</button>` : ''}
+                      <button type="button" class="btn-secondary" id="btn-copy-export-json" style="height:26px;font-size:11.5px">复制备份 JSON</button>
+                    </div>
+                  </div>` : ''}
+
+                <div class="qa-divider"></div>
+
+                <div class="insp-field" style="gap:5px">
+                  <span class="insp-label">导入模式</span>
+                  <div class="pill-group">
+                    <button type="button" class="seg-pill${ui.migrationImportMode === 'merge' ? ' active' : ''}" data-import-mode="merge">合并导入（保留已有数据）</button>
+                    <button type="button" class="seg-pill${ui.migrationImportMode === 'replace' ? ' active' : ''}" data-import-mode="replace">覆盖导入（先自动留备份）</button>
+                  </div>
+                </div>
+
+                <div class="pill-group">
+                  <button type="button" class="btn-secondary" id="btn-import-json">选择迁移包文件</button>
+                  <button type="button" class="btn-secondary" id="btn-toggle-paste-import">${ui.showPasteImport ? '收起粘贴框' : '粘贴 JSON 导入'}</button>
+                  <input type="file" id="import-json-file" accept=".json,application/json" class="sr-only" />
+                </div>
+
+                ${canPathIo ? `
+                  <div class="migration-path-row">
+                    <input type="text" class="insp-input" id="import-path-input" value="${escapeHtml(ui.importPathValue || '')}" placeholder="或输入本机迁移包绝对路径…" />
+                    <button type="button" class="btn-secondary" id="btn-import-path" style="height:30px">路径导入</button>
+                  </div>` : ''}
+
+                ${ui.showPasteImport ? `
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    <textarea class="insp-textarea" id="paste-import-textarea" style="min-height:84px" placeholder="粘贴 .clearnote.json 的完整内容…">${escapeHtml(ui.pasteImportText || '')}</textarea>
+                    <div style="display:flex;justify-content:flex-end">
+                      <button type="button" class="btn-secondary" id="btn-parse-paste-import">解析并预览</button>
+                    </div>
+                  </div>` : ''}
+
+                ${pend ? `
+                  <div class="import-preview-card" id="import-preview-card">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+                      <strong>待导入预览：${escapeHtml(pend.filename)}</strong>
+                      <span class="migration-badge${pend.hasChecksum ? ' ok' : ''}">${pend.hasChecksum ? '含 SHA-256 校验' : '旧版 JSON'}</span>
+                    </div>
+                    <div style="color:var(--text-secondary)">
+                      内容：${pend.summary.lists} 清单 / ${pend.summary.tasks} 任务 / ${pend.summary.notes} 笔记 / ${pend.summary.pomodoroLog} 番茄记录
+                      ${pend.exportedAt ? `<br />导出时间：${escapeHtml(pend.exportedAt.slice(0, 19).replace('T', ' '))}` : ''}
+                    </div>
+                    <div class="pill-group" style="justify-content:flex-end">
+                      <button type="button" class="btn-secondary" id="btn-cancel-import" style="height:28px">取消</button>
+                      <button type="button" class="btn-primary" id="btn-confirm-import" style="height:28px">确认${modeLabel}导入</button>
+                    </div>
+                  </div>` : ''}
               </div>
             </div>
             <div class="insp-field">
@@ -2033,8 +2098,17 @@ function bindEvents() {
     });
     document.getElementById('note-send-agent-btn')?.addEventListener('click', async () => {
       const text = `请结合这条笔记协助我梳理和执行：\n标题：${activeNote.title}\n\n${activeNote.content}`;
-      await ui.transport.sendToAgent(text);
-      showToast('已发送到 Antigravity 对话');
+      try {
+        await ui.transport.sendToAgent(text);
+        showToast('已发送到 Antigravity 对话');
+      } catch {
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('当前视图不支持直发对话，已复制指令到剪贴板');
+        } catch {
+          showToast('当前环境不支持直发对话或访问剪贴板');
+        }
+      }
     });
     document.getElementById('note-delete-btn')?.addEventListener('click', async () => {
       const deletedId = activeNote.id;
@@ -2172,15 +2246,23 @@ function bindEvents() {
     document.getElementById('insp-agent-btn')?.addEventListener('click', async () => {
       const text = `请帮我拆解并推进这个任务：\n- 标题：${inspTask.title}\n- 优先级：P${inspTask.priority}\n- 截止：${inspTask.dueDate || '未设'}\n- 备注：${inspTask.description || '无'}`;
       if (ui.transport?.canMessageAgent && ui.transport.sendToAgent) {
-        await ui.transport.sendToAgent(text);
-        showToast('已发送到 Antigravity 对话');
-      } else {
         try {
-          await navigator.clipboard.writeText(text);
-          showToast('已复制任务指令，可粘贴到 Antigravity');
+          await ui.transport.sendToAgent(text);
+          showToast('已发送到 Antigravity 对话');
+          return;
         } catch {
-          showToast('当前环境不允许访问剪贴板');
+          // Fall back to clipboard below
         }
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(
+          ui.transport?.canMessageAgent
+            ? '当前视图不支持直发对话，已复制指令到剪贴板'
+            : '已复制任务指令，可粘贴到 Antigravity'
+        );
+      } catch {
+        showToast('当前环境不允许访问剪贴板');
       }
     });
     document.getElementById('insp-delete-btn')?.addEventListener('click', async () => {
@@ -2283,14 +2365,75 @@ function bindEvents() {
     render();
     showToast('设置已保存');
   });
-  document.getElementById('btn-export-json')?.addEventListener('click', async () => {
-    const sc = await invoke('sync_state', { action: 'export_data' }, true);
+  const queuePendingImport = (filename, parsed) => {
+    const isBundle = parsed && (parsed.format === 'clearnote-migration-bundle' || (parsed.data && typeof parsed.data === 'object'));
+    const dataObj = isBundle ? parsed.data : parsed;
+    if (!dataObj || typeof dataObj !== 'object' || (!Array.isArray(dataObj.tasks) && !Array.isArray(dataObj.notes))) {
+      throw new Error('备份文件缺少有效的 tasks/notes 数据');
+    }
+    const summary = {
+      lists: Array.isArray(dataObj.lists) ? dataObj.lists.length : 0,
+      tasks: Array.isArray(dataObj.tasks) ? dataObj.tasks.length : 0,
+      notes: Array.isArray(dataObj.notes) ? dataObj.notes.length : 0,
+      pomodoroLog: Array.isArray(dataObj.pomodoroLog) ? dataObj.pomodoroLog.length : 0,
+    };
+    ui.pendingImport = {
+      filename,
+      payload: parsed,
+      summary,
+      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
+      hasChecksum: Boolean(parsed.checksum),
+    };
+    render();
+  };
+
+  document.getElementById('btn-export-bundle')?.addEventListener('click', async () => {
+    const sc = await invoke('export_backup', {}, true);
     if (sc?.exportPayload) {
-      downloadFile(`clearnote-backup-${getLocalDateStr()}.json`, JSON.stringify(sc.exportPayload, null, 2), 'application/json');
-      showToast('已导出 JSON 备份');
+      const jsonText = JSON.stringify(sc.exportPayload, null, 2);
+      const filename = sc.filename || `clearnote-backup-${getLocalDateStr()}.clearnote.json`;
+      ui.lastExportResult = {
+        savedPath: sc.savedPath || null,
+        filename,
+        summary: sc.summary || sc.exportPayload.summary,
+        jsonText,
+      };
+      try {
+        downloadFile(filename, jsonText, 'application/json');
+      } catch {
+        // Sandboxed iframes may block programmatic downloads; savedPath & copy buttons remain available
+      }
+      render();
+      showToast(sc.savedPath ? '已导出完整迁移包到本机' : '已生成完整迁移包');
+    }
+  });
+  document.getElementById('btn-copy-export-path')?.addEventListener('click', async () => {
+    const p = ui.lastExportResult?.savedPath;
+    if (!p) return;
+    try {
+      await navigator.clipboard.writeText(p);
+      showToast('已复制迁移包路径');
+    } catch {
+      showToast('当前环境不允许访问剪贴板');
+    }
+  });
+  document.getElementById('btn-copy-export-json')?.addEventListener('click', async () => {
+    const txt = ui.lastExportResult?.jsonText;
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast('已复制完整备份 JSON');
+    } catch {
+      showToast('当前环境不允许访问剪贴板');
     }
   });
   document.getElementById('btn-export-md')?.addEventListener('click', exportTodayMd);
+  document.querySelectorAll('[data-import-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.migrationImportMode = btn.dataset.importMode === 'replace' ? 'replace' : 'merge';
+      render();
+    });
+  });
   document.getElementById('btn-import-json')?.addEventListener('click', () => {
     document.getElementById('import-json-file')?.click();
   });
@@ -2300,11 +2443,64 @@ function bindEvents() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      ui.modal = null;
-      await invoke('sync_state', { action: 'import_data', payload: { data: parsed, mode: 'replace' } });
-      showToast('备份已成功导入');
+      queuePendingImport(file.name, parsed);
     } catch (err) {
-      showToast(`导入失败：${err.message}`);
+      showToast(`解析迁移包失败：${err.message}`);
+    }
+  });
+  document.getElementById('btn-toggle-paste-import')?.addEventListener('click', () => {
+    ui.showPasteImport = !ui.showPasteImport;
+    render();
+    if (ui.showPasteImport) document.getElementById('paste-import-textarea')?.focus();
+  });
+  document.getElementById('paste-import-textarea')?.addEventListener('input', (e) => {
+    ui.pasteImportText = e.target.value;
+  });
+  document.getElementById('btn-parse-paste-import')?.addEventListener('click', () => {
+    const raw = (document.getElementById('paste-import-textarea')?.value ?? ui.pasteImportText ?? '').trim();
+    if (!raw) { showToast('请先粘贴迁移包 JSON 内容'); return; }
+    try {
+      const parsed = JSON.parse(raw);
+      queuePendingImport('粘贴的迁移包 JSON', parsed);
+    } catch (err) {
+      showToast(`JSON 格式错误：${err.message}`);
+    }
+  });
+  document.getElementById('import-path-input')?.addEventListener('input', (e) => {
+    ui.importPathValue = e.target.value;
+  });
+  document.getElementById('btn-import-path')?.addEventListener('click', async () => {
+    const filePath = (document.getElementById('import-path-input')?.value ?? ui.importPathValue ?? '').trim();
+    if (!filePath) { showToast('请输入迁移包文件的本机路径'); return; }
+    const sc = await invoke('import_backup', { filePath, mode: ui.migrationImportMode });
+    if (sc?.result) {
+      ui.importPathValue = '';
+      ui.modal = null;
+      render();
+      showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
+    }
+  });
+  document.getElementById('btn-cancel-import')?.addEventListener('click', () => {
+    ui.pendingImport = null;
+    render();
+  });
+  document.getElementById('btn-confirm-import')?.addEventListener('click', async () => {
+    if (!ui.pendingImport) return;
+    const payload = ui.pendingImport.payload;
+    const mode = ui.migrationImportMode;
+    const sc = await invoke('sync_state', { action: 'import_data', payload: { data: payload, mode } });
+    if (sc?.result) {
+      ui.pendingImport = null;
+      ui.pasteImportText = '';
+      ui.showPasteImport = false;
+      ui.modal = null;
+      render();
+      showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
+    } else {
+      ui.pendingImport = null;
+      ui.modal = null;
+      render();
+      showToast('迁移包已导入');
     }
   });
 

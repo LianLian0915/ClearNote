@@ -69,6 +69,21 @@ agy plugin install ./plugin
 
 ---
 
+## 跨电脑整包迁移与备份
+
+ClearNote 支持带 **SHA-256 校验**的完整迁移包（`.clearnote.json`），涵盖全部清单、任务、子任务、Markdown 笔记、番茄钟记录与设置：
+
+- **界面操作**：点击左下角设置图标 →「跨电脑整包导出与导入」→ 导出完整迁移包（自动保存到本机 `Downloads` 或备份目录，同时提供「复制路径」与「复制备份 JSON」）；在另一台电脑支持**合并导入**（保留已有数据并按清单名自动去重映射）或**覆盖导入**（导入前自动在 `backups/pre-import-*.json` 生成安全备份），可通过文件选择、粘贴 JSON 或本机绝对路径导入。
+- **命令行操作**：
+  ```bash
+  # 导出迁移包
+  npm run export-backup -- --out ./backups
+
+  # 在另一台电脑导入（默认 merge 合并，也可用 --mode replace 覆盖）
+  npm run import-backup -- /path/to/clearnote-backup-xxxx.clearnote.json --mode merge
+  ```
+- **MCP 工具**：`export_backup` / `import_backup` 可直接由 Antigravity 或其他接入的智能体调用。
+
 ## 数据存储与环境变量
 
 - 默认共享文件路径：`~/.clearnote-todo/data.json`

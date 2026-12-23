@@ -130,3 +130,54 @@ test('ClearNoteStore atomic reload picks up external edits and supports import/e
     cleanup();
   }
 });
+
+test('ClearNoteStore migration bundle enforces SHA-256 checksum, supports merge list remapping, replace safety backup, and file I/O', () => {
+  const srcEnv = makeTempStore();
+  const dstEnv = makeTempStore();
+  try {
+    const srcList = srcEnv.store.createList({ name: '工作', color: '#2F6FED' });
+    const srcTask = srcEnv.store.createTask({ title: '跨机迁移任务', listId: srcList.id, tags: ['迁移'] });
+    const srcOnlyList = srcEnv.store.createList({ name: '出差', color: '#0D9488' });
+    const srcTripTask = srcEnv.store.createTask({ title: '订机票', listId: srcOnlyList.id });
+    const srcNote = srcEnv.store.createNote({ title: '跨机笔记', content: '内容测试' });
+
+    // Export to disk inside isolated backups dir
+    const exported = srcEnv.store.exportBackupToFile();
+    assert.ok(fs.existsSync(exported.savedPath));
+    assert.ok(exported.filename.endsWith('.clearnote.json'));
+    assert.equal(exported.exportPayload.format, 'clearnote-migration-bundle');
+    assert.equal(typeof exported.exportPayload.checksum, 'string');
+    assert.equal(exported.exportPayload.checksum.length, 64);
+
+    // Tampered checksum MUST be rejected
+    const tampered = structuredClone(exported.exportPayload);
+    tampered.data.tasks[0].title = '被篡改';
+    assert.throws(() => dstEnv.store.importData(tampered, 'merge'), /校验失败/);
+
+    // Merge into destination that already has a '工作' list
+    const dstLocalTask = dstEnv.store.createTask({ title: '目标机本地任务' });
+    const mergeRes = dstEnv.store.importBackupFromFile(exported.savedPath, 'merge');
+    assert.equal(mergeRes.mode, 'merge');
+    assert.ok(mergeRes.addedTasks >= 2);
+    assert.ok(mergeRes.addedNotes >= 1);
+    assert.ok(mergeRes.safetyBackupPath && fs.existsSync(mergeRes.safetyBackupPath));
+
+    const afterMerge = dstEnv.store.getState();
+    assert.ok(afterMerge.tasks.some((t) => t.id === dstLocalTask.id), 'merge keeps local task');
+    const importedWorkTask = afterMerge.tasks.find((t) => t.id === srcTask.id);
+    assert.ok(importedWorkTask);
+    assert.equal(importedWorkTask.listId, 'work', 'merge remaps task listId to existing list with matching name');
+    assert.ok(afterMerge.lists.some((l) => l.name === '出差'), 'merge adds new list');
+    assert.ok(afterMerge.tasks.some((t) => t.id === srcTripTask.id));
+    assert.ok(afterMerge.notes.some((n) => n.id === srcNote.id));
+
+    // Replace mode creates another safety backup and replaces local-only task
+    const replaceRes = dstEnv.store.importBackupFromFile(exported.savedPath, 'replace');
+    assert.equal(replaceRes.mode, 'replace');
+    assert.ok(replaceRes.safetyBackupPath && fs.existsSync(replaceRes.safetyBackupPath));
+    assert.ok(!dstEnv.store.getState().tasks.some((t) => t.id === dstLocalTask.id), 'replace drops non-bundle task');
+  } finally {
+    srcEnv.cleanup();
+    dstEnv.cleanup();
+  }
+});

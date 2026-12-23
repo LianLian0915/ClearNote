@@ -407,6 +407,7 @@ function normalizeState(raw) {
 export class ClearNoteStore {
   constructor(options = {}) {
     this.dataFile = options.dataFile ? path.resolve(options.dataFile) : resolveDataFilePath(options);
+    this.isolated = Boolean(options.isolated);
     this._lastStatKey = null;
     this._state = null;
     this._init();
@@ -1109,32 +1110,175 @@ export class ClearNoteStore {
     });
   }
 
+  _createSafetyBackup() {
+    try {
+      const backupsDir = path.join(path.dirname(this.dataFile), 'backups');
+      fs.mkdirSync(backupsDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const target = path.join(backupsDir, `pre-import-${stamp}.json`);
+      fs.writeFileSync(target, JSON.stringify(this._state, null, 2), 'utf8');
+      // Prune older safety backups, keep latest 10
+      const files = fs
+        .readdirSync(backupsDir)
+        .filter((f) => f.startsWith('pre-import-') && f.endsWith('.json'))
+        .sort();
+      if (files.length > 10) {
+        for (const old of files.slice(0, files.length - 10)) {
+          try {
+            fs.unlinkSync(path.join(backupsDir, old));
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+      }
+      return target;
+    } catch {
+      return null;
+    }
+  }
+
   exportData() {
     this._reloadIfChanged();
+    const data = structuredClone(this._state);
+    const checksum = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(data))
+      .digest('hex');
     return {
-      exportedAt: nowIso(),
+      format: 'clearnote-migration-bundle',
       app: 'clearnote-todo',
       version: DATA_VERSION,
-      data: structuredClone(this._state),
+      exportedAt: nowIso(),
+      platform: process.platform,
+      checksum,
+      summary: {
+        lists: data.lists.length,
+        tasks: data.tasks.length,
+        notes: data.notes.length,
+        pomodoroLog: data.pomodoroLog.length,
+      },
+      data,
     };
   }
 
-  importData(payload, mode = 'replace') {
+  exportBackupToFile(customDir = null) {
+    const exportPayload = this.exportData();
+    const candidates = [];
+    if (customDir) {
+      candidates.push(path.resolve(customDir));
+    } else if (process.env.CLEARNOTE_BACKUP_DIR) {
+      candidates.push(path.resolve(process.env.CLEARNOTE_BACKUP_DIR));
+    } else if (this.isolated) {
+      candidates.push(path.join(path.dirname(this.dataFile), 'backups'));
+    } else {
+      const downloads = path.join(os.homedir(), 'Downloads');
+      if (fs.existsSync(downloads)) candidates.push(downloads);
+      candidates.push(path.join(path.dirname(this.dataFile), 'backups'));
+    }
+
+    const now = new Date();
+    const datePart = getLocalDateStr(now);
+    const timePart = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const filename = `clearnote-backup-${datePart}-${timePart}.clearnote.json`;
+    const serialized = JSON.stringify(exportPayload, null, 2);
+
+    let lastErr = null;
+    for (const dir of candidates) {
+      try {
+        ensureWritableDir(dir);
+        const savedPath = path.join(dir, filename);
+        const tmpPath = path.join(dir, `.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
+        fs.writeFileSync(tmpPath, serialized, 'utf8');
+        fs.renameSync(tmpPath, savedPath);
+        return {
+          savedPath,
+          filename,
+          bytes: Buffer.byteLength(serialized, 'utf8'),
+          summary: exportPayload.summary,
+          exportPayload,
+        };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw new Error(`无法写入备份文件: ${lastErr?.message || '无可用目录'}`);
+  }
+
+  verifyImportPayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('无效的备份文件内容');
+    }
+    const isBundle = payload.format === 'clearnote-migration-bundle' || (payload.data && typeof payload.data === 'object');
+    const incomingRaw = isBundle ? payload.data : payload;
+    if (!incomingRaw || typeof incomingRaw !== 'object' || (!Array.isArray(incomingRaw.tasks) && !Array.isArray(incomingRaw.notes))) {
+      throw new Error('备份文件缺少有效的 tasks/notes 数据');
+    }
+    if (typeof payload.checksum === 'string' && payload.checksum.length > 0 && payload.data) {
+      const actual = crypto
+        .createHash('sha256')
+        .update(JSON.stringify(payload.data))
+        .digest('hex');
+      if (actual !== payload.checksum) {
+        throw new Error('备份文件校验失败，可能已损坏或被篡改');
+      }
+    }
+    return incomingRaw;
+  }
+
+  importData(payload, mode = 'merge') {
+    const incomingRaw = this.verifyImportPayload(payload);
+    const normalizedMode = mode === 'replace' ? 'replace' : 'merge';
     return this._mutate((state) => {
-      const incomingRaw = payload && payload.data ? payload.data : payload;
+      const safetyBackupPath = this._createSafetyBackup();
       const incoming = normalizeState(incomingRaw);
-      if (mode === 'merge') {
-        const listIds = new Set(state.lists.map((l) => l.id));
+      let addedLists = 0;
+      let addedTasks = 0;
+      let addedNotes = 0;
+      let addedPomodoros = 0;
+
+      if (normalizedMode === 'merge') {
+        const listIdMap = new Map();
         for (const l of incoming.lists) {
-          if (!listIds.has(l.id)) state.lists.push(l);
+          const byId = state.lists.find((x) => x.id === l.id);
+          const byName = state.lists.find(
+            (x) => String(x.name).trim().toLowerCase() === String(l.name).trim().toLowerCase()
+          );
+          const existing = byId || byName;
+          if (existing) {
+            listIdMap.set(l.id, existing.id);
+          } else {
+            state.lists.push(l);
+            listIdMap.set(l.id, l.id);
+            addedLists += 1;
+          }
         }
         const taskIds = new Set(state.tasks.map((t) => t.id));
         for (const t of incoming.tasks) {
-          if (!taskIds.has(t.id)) state.tasks.push(t);
+          if (!taskIds.has(t.id)) {
+            const remappedList = listIdMap.get(t.listId) || (t.listId === 'inbox' ? 'inbox' : (state.lists.some((x) => x.id === t.listId) ? t.listId : 'inbox'));
+            state.tasks.push({ ...t, listId: remappedList });
+            taskIds.add(t.id);
+            addedTasks += 1;
+          }
         }
         const noteIds = new Set(state.notes.map((n) => n.id));
         for (const n of incoming.notes) {
-          if (!noteIds.has(n.id)) state.notes.push(n);
+          if (!noteIds.has(n.id)) {
+            state.notes.push(n);
+            noteIds.add(n.id);
+            addedNotes += 1;
+          }
+        }
+        const pomoIds = new Set(state.pomodoroLog.map((p) => p && p.id).filter(Boolean));
+        for (const pm of incoming.pomodoroLog) {
+          if (pm && pm.id && !pomoIds.has(pm.id)) {
+            state.pomodoroLog.push(pm);
+            pomoIds.add(pm.id);
+            addedPomodoros += 1;
+          }
+        }
+        if (state.pomodoroLog.length > 500) {
+          state.pomodoroLog = state.pomodoroLog.slice(-500);
         }
       } else {
         state.lists = incoming.lists;
@@ -1142,14 +1286,46 @@ export class ClearNoteStore {
         state.notes = incoming.notes;
         state.pomodoroLog = incoming.pomodoroLog;
         state.settings = incoming.settings;
+        addedLists = state.lists.length;
+        addedTasks = state.tasks.length;
+        addedNotes = state.notes.length;
+        addedPomodoros = state.pomodoroLog.length;
       }
+
       return {
+        mode: normalizedMode,
         lists: state.lists.length,
         tasks: state.tasks.length,
         notes: state.notes.length,
-        mode,
+        pomodoroLog: state.pomodoroLog.length,
+        addedLists,
+        addedTasks,
+        addedNotes,
+        addedPomodoros,
+        safetyBackupPath,
       };
     });
+  }
+
+  importBackupFromFile(filePath, mode = 'merge') {
+    const resolved = path.resolve(String(filePath || '').trim());
+    if (!resolved || !fs.existsSync(resolved)) {
+      throw new Error(`找不到迁移包文件: ${resolved}`);
+    }
+    const st = fs.statSync(resolved);
+    if (!st.isFile()) {
+      throw new Error(`路径不是有效文件: ${resolved}`);
+    }
+    if (st.size > 20 * 1024 * 1024) {
+      throw new Error('迁移包文件超过 20 MiB 上限');
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+    } catch (err) {
+      throw new Error(`迁移包 JSON 解析失败: ${err.message}`);
+    }
+    return this.importData(parsed, mode);
   }
 
   exportTodayMarkdown(nowDate = new Date()) {

@@ -492,7 +492,25 @@ function createOfflineEngine() {
           Object.assign(state.settings, p);
           save();
         } else if (args.action === 'export_data') {
-          return { structuredContent: { exportPayload: { exportedAt: ts, app: 'clearnote-todo', version: 1, data: state } } };
+          const summary = {
+            lists: state.lists.length,
+            tasks: state.tasks.length,
+            notes: state.notes.length,
+            pomodoroLog: (state.pomodoroLog || []).length,
+          };
+          return {
+            structuredContent: {
+              exportPayload: {
+                format: 'clearnote-migration-bundle',
+                app: 'clearnote-todo',
+                version: 1,
+                exportedAt: ts,
+                platform: 'browser',
+                summary,
+                data: state,
+              },
+            },
+          };
         } else if (args.action === 'export_today_markdown') {
           const todayStr = getLocalDateStr();
           const due = state.tasks.filter((t) => !t.deletedAt && t.dueDate === todayStr);
@@ -500,12 +518,88 @@ function createOfflineEngine() {
           return { structuredContent: { markdown: md } };
         } else if (args.action === 'import_data') {
           const incoming = p.data?.data || p.data || p;
+          const mode = p.mode === 'replace' ? 'replace' : 'merge';
           if (incoming && Array.isArray(incoming.tasks)) {
-            state = incoming;
+            let addedLists = 0;
+            let addedTasks = 0;
+            let addedNotes = 0;
+            let addedPomodoros = 0;
+            if (mode === 'merge') {
+              const listIdMap = new Map();
+              for (const l of incoming.lists || []) {
+                const byId = state.lists.find((x) => x.id === l.id);
+                const byName = state.lists.find((x) => String(x.name).trim().toLowerCase() === String(l.name).trim().toLowerCase());
+                const existing = byId || byName;
+                if (existing) listIdMap.set(l.id, existing.id);
+                else { state.lists.push(l); listIdMap.set(l.id, l.id); addedLists += 1; }
+              }
+              const taskIds = new Set(state.tasks.map((t) => t.id));
+              for (const t of incoming.tasks || []) {
+                if (!taskIds.has(t.id)) {
+                  state.tasks.push({ ...t, listId: listIdMap.get(t.listId) || t.listId || 'inbox' });
+                  taskIds.add(t.id);
+                  addedTasks += 1;
+                }
+              }
+              const noteIds = new Set(state.notes.map((n) => n.id));
+              for (const n of incoming.notes || []) {
+                if (!noteIds.has(n.id)) { state.notes.push(n); noteIds.add(n.id); addedNotes += 1; }
+              }
+              const pomoIds = new Set((state.pomodoroLog || []).map((x) => x.id));
+              for (const pm of incoming.pomodoroLog || []) {
+                if (pm && !pomoIds.has(pm.id)) { state.pomodoroLog.push(pm); pomoIds.add(pm.id); addedPomodoros += 1; }
+              }
+            } else {
+              state = JSON.parse(JSON.stringify(incoming));
+              addedLists = (state.lists || []).length;
+              addedTasks = (state.tasks || []).length;
+              addedNotes = (state.notes || []).length;
+              addedPomodoros = (state.pomodoroLog || []).length;
+            }
             save();
+            return {
+              structuredContent: {
+                result: {
+                  mode,
+                  lists: (state.lists || []).length,
+                  tasks: (state.tasks || []).length,
+                  notes: (state.notes || []).length,
+                  pomodoroLog: (state.pomodoroLog || []).length,
+                  addedLists,
+                  addedTasks,
+                  addedNotes,
+                  addedPomodoros,
+                  safetyBackupPath: null,
+                },
+                state: snap(),
+              },
+            };
           }
         }
         return { structuredContent: { state: snap() } };
+      }
+      case 'export_backup': {
+        const summary = {
+          lists: state.lists.length,
+          tasks: state.tasks.length,
+          notes: state.notes.length,
+          pomodoroLog: (state.pomodoroLog || []).length,
+        };
+        const exportPayload = {
+          format: 'clearnote-migration-bundle',
+          app: 'clearnote-todo',
+          version: 1,
+          exportedAt: ts,
+          platform: 'browser',
+          summary,
+          data: state,
+        };
+        const filename = `clearnote-backup-${getLocalDateStr()}.clearnote.json`;
+        const bytes = new Blob([JSON.stringify(exportPayload, null, 2)]).size;
+        return { structuredContent: { savedPath: null, filename, bytes, summary, exportPayload } };
+      }
+      case 'import_backup': {
+        throw new Error('离线预览模式不支持从本机路径直接读取，请使用“选择迁移包文件”或“粘贴 JSON 导入”。');
       }
       default:
         return { structuredContent: { state: snap() } };
@@ -705,7 +799,7 @@ export async function createTransport(callbacks = {}) {
         }, 4000);
       };
 
-      const canMessageAgent = Boolean(hostCaps && hostCaps.message !== false);
+      const canMessageAgent = Boolean(hostCaps && hostCaps.message);
 
       return {
         mode: 'mcp-app',

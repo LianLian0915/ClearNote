@@ -16,7 +16,9 @@
     "start:headless": "node src/server/standalone-server.mjs --no-open",
     "test": "node --test tests/*.test.mjs",
     "validate": "node scripts/validate-plugin.mjs",
-    "install-plugin": "bash scripts/install-agy-plugin.sh"
+    "install-plugin": "bash scripts/install-agy-plugin.sh",
+    "export-backup": "node scripts/backup.mjs export",
+    "import-backup": "node scripts/backup.mjs import"
   },
   "keywords": [
     "todo",

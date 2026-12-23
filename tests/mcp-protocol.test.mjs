@@ -82,6 +82,11 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     assert.ok(!htmlItem.text.includes('--bg-canvas: var(--color-background-primary'), 'board.html must not unconditionally bind canvas to host color var');
     assert.ok(htmlItem.text.includes('qa-list-btn'), 'board.html should include button-based list picker');
     assert.ok(htmlItem.text.includes('qa-tags-btn'), 'board.html should include button-based tag picker');
+    assert.ok(!htmlItem.text.includes('hostCaps.message !== false'), 'global mode must not treat omitted hostCaps.message as enabled');
+    assert.ok(htmlItem.text.includes('Boolean(hostCaps && hostCaps.message)'), 'canMessageAgent should require truthy hostCaps.message');
+    assert.ok(htmlItem.text.includes('btn-export-bundle'), 'board.html should include migration bundle export button');
+    assert.ok(tools.some((t) => t.name === 'export_backup'), 'export_backup MCP tool exposed');
+    assert.ok(tools.some((t) => t.name === 'import_backup'), 'import_backup MCP tool exposed');
 
     // tools/call create_task returns both plain text content and structuredContent
     const createRes = await srv.call('tools/call', {
@@ -110,6 +115,19 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     const briefCall = await srv.call('tools/call', { name: 'today_brief', arguments: {} });
     assert.ok(briefCall.result.content[0].text.includes('今日待办简报'));
     assert.ok(briefCall.result.structuredContent.stats);
+
+    // export_backup & import_backup end-to-end
+    const expCall = await srv.call('tools/call', { name: 'export_backup', arguments: { outputDir: tmpDir } });
+    const savedPath = expCall.result.structuredContent.savedPath;
+    assert.ok(savedPath && fs.existsSync(savedPath));
+    assert.ok(expCall.result.content[0].text.includes('已导出 ClearNote 完整迁移包'));
+
+    const impCall = await srv.call('tools/call', {
+      name: 'import_backup',
+      arguments: { filePath: savedPath, mode: 'merge' },
+    });
+    assert.equal(impCall.result.structuredContent.result.mode, 'merge');
+    assert.ok(impCall.result.content[0].text.includes('已合并导入迁移包'));
   } finally {
     srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

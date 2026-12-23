@@ -318,8 +318,10 @@ export const TOOL_DEFINITIONS = [
             'convert_note_to_task',
             'update_settings',
             'export_data',
+            'export_backup_file',
             'export_today_markdown',
             'import_data',
+            'import_backup_file',
           ],
         },
         payload: { type: 'object' },
@@ -327,6 +329,32 @@ export const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
     _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'export_backup',
+    description: '将 ClearNote 全部数据（清单、任务、子任务、笔记、番茄钟记录、设置）导出为带 SHA-256 校验的跨电脑迁移包（.clearnote.json），直接写入本机 Downloads 或备份目录。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        outputDir: { type: 'string', description: '可选：指定导出目标目录' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  {
+    name: 'import_backup',
+    description: '从本机迁移包文件（.clearnote.json）导入数据，支持 merge（合并保留本机已有数据）和 replace（覆盖全部，自动先留安全备份）。',
+    inputSchema: {
+      type: 'object',
+      required: ['filePath'],
+      properties: {
+        filePath: { type: 'string', description: '迁移包 JSON 文件的本地绝对路径' },
+        mode: { type: 'string', enum: ['merge', 'replace'], description: '导入模式，默认 merge' },
+      },
+      additionalProperties: false,
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
   },
 ];
 
@@ -550,20 +578,43 @@ export function createToolExecutor(store) {
               break;
             case 'export_data':
               result = store.exportData();
-              msg = '已导出 JSON 备份';
+              msg = '已导出完整迁移包';
               return textResult(msg, { exportPayload: result });
+            case 'export_backup_file':
+              result = store.exportBackupToFile(payload.outputDir || null);
+              msg = `已导出完整迁移包到：${result.savedPath}`;
+              return textResult(msg, result);
             case 'export_today_markdown':
               result = store.exportTodayMarkdown();
               msg = '已生成今日待办 Markdown';
               return textResult(result, { markdown: result });
             case 'import_data':
-              result = store.importData(payload.data || payload, payload.mode || 'replace');
-              msg = `已导入备份（${result.lists} 清单 / ${result.tasks} 任务 / ${result.notes} 笔记）`;
+              result = store.importData(payload.data || payload, payload.mode || 'merge');
+              msg = `已导入备份（新增 ${result.addedLists} 清单 / ${result.addedTasks} 任务 / ${result.addedNotes} 笔记）`;
+              break;
+            case 'import_backup_file':
+              result = store.importBackupFromFile(payload.filePath, payload.mode || 'merge');
+              msg = `已从文件导入备份（新增 ${result.addedLists} 清单 / ${result.addedTasks} 任务 / ${result.addedNotes} 笔记）`;
               break;
             default:
               throw new Error(`未知 sync_state 操作: ${action}`);
           }
           return textResult(msg, { result, state: store.getState() });
+        }
+        case 'export_backup': {
+          const res = store.exportBackupToFile(args?.outputDir || null);
+          return textResult(
+            `已导出 ClearNote 完整迁移包：${res.savedPath}（${res.summary.lists} 清单 / ${res.summary.tasks} 任务 / ${res.summary.notes} 笔记 / ${res.summary.pomodoroLog} 番茄记录）`,
+            res
+          );
+        }
+        case 'import_backup': {
+          const res = store.importBackupFromFile(args?.filePath, args?.mode || 'merge');
+          const state = store.getState();
+          return textResult(
+            `已${res.mode === 'replace' ? '覆盖' : '合并'}导入迁移包（当前 ${res.lists} 清单 / ${res.tasks} 任务 / ${res.notes} 笔记；新增 ${res.addedTasks} 任务 / ${res.addedNotes} 笔记）`,
+            { result: res, state }
+          );
         }
         default:
           return textResult(`未知工具: ${name}`, undefined, true);
