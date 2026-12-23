@@ -450,7 +450,7 @@ function createOfflineEngine() {
           const n = state.notes.find((x) => x.id === p.noteId);
           if (n) {
             const lines = n.content.split(/\r?\n/);
-            const m = lines[p.lineIndex]?.match(/^(\s*[-*]\s+)\[([ xX])\](.*)$/);
+            const m = lines[p.lineIndex]?.match(/^(\s*[-*+]\s+)\[([ xX])\](.*)$/);
             if (m) {
               lines[p.lineIndex] = `${m[1]}[${m[2] === ' ' ? 'x' : ' '}]${m[3]}`;
               n.content = lines.join('\n');
@@ -706,6 +706,7 @@ export async function createTransport(callbacks = {}) {
             canMessageAgent: false,
             callTool,
             sendToAgent: null,
+            openLink: null,
             destroy: () => { if (es) es.close(); },
           };
         }
@@ -800,6 +801,11 @@ export async function createTransport(callbacks = {}) {
       };
 
       const canMessageAgent = Boolean(hostCaps && hostCaps.message);
+      const openLink = hostCaps && hostCaps.openLinks
+        ? async (url) => {
+            await sendRequest('ui/open-link', { url }, 4000);
+          }
+        : null;
 
       return {
         mode: 'mcp-app',
@@ -808,6 +814,7 @@ export async function createTransport(callbacks = {}) {
         canMessageAgent,
         callTool,
         sendToAgent,
+        openLink,
         destroy: () => window.removeEventListener('message', onMessage),
       };
     } catch {
@@ -825,6 +832,7 @@ export async function createTransport(callbacks = {}) {
     canMessageAgent: false,
     callTool: offline.callTool,
     sendToAgent: null,
+    openLink: null,
     destroy: () => {},
   };
 }

@@ -930,7 +930,7 @@ export class ClearNoteStore {
         throw new Error(`无效的行号: ${lineIndex}`);
       }
       const line = lines[idx];
-      const match = line.match(/^(\s*[-*]\s+)\[([ xX])\](.*)$/);
+      const match = line.match(/^(\s*[-*+]\s+)\[([ xX])\](.*)$/);
       if (!match) {
         throw new Error(`第 ${idx + 1} 行不是复选框项`);
       }

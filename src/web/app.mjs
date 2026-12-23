@@ -7,7 +7,7 @@ import {
   getNextWeekdayDateStr,
   parseQuickTask,
 } from '../shared/quick-parse.mjs';
-import { escapeHtml, renderMarkdown } from './markdown.mjs';
+import { escapeHtml, renderMarkdown, toggleMarkdownChecklistLine } from './markdown.mjs';
 import { createTransport } from './transport.mjs';
 
 const ICONS = {
@@ -83,6 +83,13 @@ const ui = {
   editingListId: null,
   noteSaveTimer: null,
   noteSaveStatus: '',
+  taskDescSaveTimer: null,
+  taskDescSaveStatus: '',
+  pendingTaskDesc: null,
+  taskTitleSaveTimer: null,
+  _lastRenderedTaskId: null,
+  _lastRenderedNoteId: null,
+  _lastRenderedViewKey: '',
   dragTaskId: null,
   pollTimer: null,
   hostTheme: null,
@@ -197,6 +204,10 @@ function showToast(message, actionLabel = null, actionFn = null, durationMs = 32
 function applyStateSnapshot(nextState) {
   if (!nextState || nextState.unchanged) return;
   if (nextState.lists && nextState.tasks && nextState.notes) {
+    if (ui.pendingTaskDesc) {
+      const target = nextState.tasks.find((t) => t.id === ui.pendingTaskDesc.taskId);
+      if (target) target.description = ui.pendingTaskDesc.description;
+    }
     ui.state = nextState;
     applyTheme();
   }
@@ -1047,12 +1058,12 @@ function renderInspector() {
     <aside class="inspector" id="inspector">
       <div class="inspector-head">
         <div style="display:flex;align-items:center;gap:8px">
-          <button class="check-btn p${task.priority}${task.status === 'done' ? ' checked' : ''}" data-toggle-task="${escapeHtml(task.id)}" aria-label="完成任务">${task.status === 'done' ? ICONS.check : ''}</button>
+          <button type="button" class="check-btn p${task.priority}${task.status === 'done' ? ' checked' : ''}" data-toggle-task="${escapeHtml(task.id)}" aria-label="完成任务">${task.status === 'done' ? ICONS.check : ''}</button>
           <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary)">任务详情</span>
         </div>
         <div style="display:flex;align-items:center;gap:4px">
-          <button class="flag-btn${task.flagged ? ' flagged' : ''}" data-flag-task="${escapeHtml(task.id)}" title="重要星标">${task.flagged ? ICONS.flagFilled : ICONS.flag}</button>
-          <button class="icon-btn" id="close-inspector-btn" title="关闭详情">${ICONS.x}</button>
+          <button type="button" class="flag-btn${task.flagged ? ' flagged' : ''}" data-flag-task="${escapeHtml(task.id)}" title="重要星标">${task.flagged ? ICONS.flagFilled : ICONS.flag}</button>
+          <button type="button" class="icon-btn" id="close-inspector-btn" title="关闭详情">${ICONS.x}</button>
         </div>
       </div>
 
@@ -1069,7 +1080,7 @@ function renderInspector() {
             ]
               .map(
                 ([k, label]) =>
-                  `<button class="seg-pill${task.status === k ? ' active' : ''}" data-insp-status="${k}">${label}</button>`
+                  `<button type="button" class="seg-pill${task.status === k ? ' active' : ''}" data-insp-status="${k}">${label}</button>`
               )
               .join('')}
           </div>
@@ -1081,7 +1092,7 @@ function renderInspector() {
             ${[1, 2, 3, 4]
               .map(
                 (p) =>
-                  `<button class="seg-pill p${p}${task.priority === p ? ' active' : ''}" data-insp-prio="${p}">P${p}${p === 1 ? ' 紧急' : p === 2 ? ' 重要' : p === 3 ? ' 中' : ' 低'}</button>`
+                  `<button type="button" class="seg-pill p${p}${task.priority === p ? ' active' : ''}" data-insp-prio="${p}">P${p}${p === 1 ? ' 紧急' : p === 2 ? ' 重要' : p === 3 ? ' 中' : ' 低'}</button>`
               )
               .join('')}
           </div>
@@ -1115,18 +1126,18 @@ function renderInspector() {
             <input type="time" class="insp-input" id="insp-time-input" value="${escapeHtml(task.dueTime || '')}" />
           </div>
           <div class="pill-group">
-            <button class="chip-btn" data-quick-date="${todayStr}">今天</button>
-            <button class="chip-btn" data-quick-date="${tomorrowStr}">明天</button>
-            <button class="chip-btn" data-quick-date="${nextMonStr}">下周一</button>
-            <button class="chip-btn" data-quick-date="">清除</button>
+            <button type="button" class="chip-btn" data-quick-date="${todayStr}">今天</button>
+            <button type="button" class="chip-btn" data-quick-date="${tomorrowStr}">明天</button>
+            <button type="button" class="chip-btn" data-quick-date="${nextMonStr}">下周一</button>
+            <button type="button" class="chip-btn" data-quick-date="">清除</button>
           </div>
         </div>
 
         <div class="insp-field">
           <span class="insp-label">四象限属性</span>
           <div class="pill-group">
-            <button class="seg-pill${task.important ? ' active' : ''}" id="insp-toggle-important">重要</button>
-            <button class="seg-pill${task.urgent ? ' active' : ''}" id="insp-toggle-urgent">紧急</button>
+            <button type="button" class="seg-pill${task.important ? ' active' : ''}" id="insp-toggle-important">重要</button>
+            <button type="button" class="seg-pill${task.urgent ? ' active' : ''}" id="insp-toggle-urgent">紧急</button>
           </div>
         </div>
 
@@ -1136,7 +1147,7 @@ function renderInspector() {
             ${(task.tags || [])
               .map(
                 (tg) =>
-                  `<span class="tag-pill-rem">#${escapeHtml(tg)} <button data-remove-tag="${escapeHtml(tg)}" aria-label="移除标签">×</button></span>`
+                  `<span class="tag-pill-rem">#${escapeHtml(tg)} <button type="button" data-remove-tag="${escapeHtml(tg)}" aria-label="移除标签">×</button></span>`
               )
               .join('')}
           </div>
@@ -1163,7 +1174,7 @@ function renderInspector() {
               <div class="subtask-item${s.done ? ' done' : ''}">
                 <input type="checkbox" data-toggle-sub="${escapeHtml(s.id)}"${s.done ? ' checked' : ''} />
                 <span>${escapeHtml(s.title)}</span>
-                <button class="nav-mini-btn" data-del-sub="${escapeHtml(s.id)}" title="删除子任务">×</button>
+                <button type="button" class="nav-mini-btn" data-del-sub="${escapeHtml(s.id)}" title="删除子任务">×</button>
               </div>`
               )
               .join('')}
@@ -1174,25 +1185,29 @@ function renderInspector() {
           </form>
         </div>
 
-        <div class="insp-field">
+        <div class="insp-field" id="insp-desc-field">
           <span class="insp-label">
-            <span>备注（Markdown）</span>
-            <button class="chip-btn" id="insp-desc-toggle" style="font-size:11px;padding:1px 7px">${ui.inspectorDescPreview ? '编辑' : '预览'}</button>
+            <span>备注（Markdown）<span id="insp-desc-status" class="insp-save-status">${escapeHtml(ui.taskDescSaveStatus || '')}</span></span>
+            <button type="button" class="chip-btn${ui.inspectorDescPreview ? ' active' : ''}" id="insp-desc-toggle" style="font-size:11px;padding:1px 8px">${ui.inspectorDescPreview ? '编辑' : '预览'}</button>
           </span>
           ${
             ui.inspectorDescPreview
-              ? `<div class="insp-textarea" style="font-family:var(--font-ui);height:auto;overflow:auto">${renderMarkdown(task.description || '（无备注）', { interactiveCheckboxes: false })}</div>`
-              : `<textarea class="insp-textarea" id="insp-desc-input" placeholder="记录细节、链接或执行步骤…">${escapeHtml(task.description || '')}</textarea>`
+              ? `<div class="insp-desc-preview" id="insp-desc-preview">${
+                  (task.description || '').trim()
+                    ? renderMarkdown(task.description, { interactiveCheckboxes: true })
+                    : '<div class="insp-desc-empty">暂无备注，点击右上角「编辑」或双击此处添加 Markdown 内容</div>'
+                }</div>`
+              : `<textarea class="insp-textarea" id="insp-desc-input" placeholder="支持 Markdown（标题、列表、- [ ] 复选框、表格、代码块、链接）…">${escapeHtml(task.description || '')}</textarea>`
           }
         </div>
       </div>
 
       <div class="inspector-foot">
         <div style="display:flex;gap:5px;flex-wrap:nowrap;min-width:0">
-          <button class="btn-secondary" id="insp-start-pomo-btn" title="绑定番茄钟开始专注">${ICONS.timer}专注 (${task.pomodoroCount || 0})</button>
-          <button class="btn-secondary" id="insp-agent-btn">${ICONS.send}${ui.transport?.canMessageAgent ? '发给 Agent' : '复制指令'}</button>
+          <button type="button" class="btn-secondary" id="insp-start-pomo-btn" title="绑定番茄钟开始专注">${ICONS.timer}专注 (${task.pomodoroCount || 0})</button>
+          <button type="button" class="btn-secondary" id="insp-agent-btn">${ICONS.send}${ui.transport?.canMessageAgent ? '发给 Agent' : '复制指令'}</button>
         </div>
-        <button class="btn-danger" id="insp-delete-btn">${ICONS.trash}删除</button>
+        <button type="button" class="btn-danger" id="insp-delete-btn">${ICONS.trash}删除</button>
       </div>
     </aside>
   `;
@@ -1477,6 +1492,15 @@ function render() {
   const selStart = activeEl && 'selectionStart' in activeEl ? activeEl.selectionStart : null;
   const selEnd = activeEl && 'selectionEnd' in activeEl ? activeEl.selectionEnd : null;
 
+  // Preserve scroll positions across re-renders
+  const prevInspectorScroll = root.querySelector('.inspector-scroll')?.scrollTop ?? 0;
+  const prevContentScroll = root.querySelector('.content-body')?.scrollTop ?? 0;
+  const prevSidebarScroll = root.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
+  const prevNotesListScroll = root.querySelector('.notes-list-scroll')?.scrollTop ?? 0;
+  const prevNotePreviewScroll = root.querySelector('.note-preview')?.scrollTop ?? 0;
+  const prevNoteInputScroll = root.querySelector('#note-content-input')?.scrollTop ?? 0;
+  const nextViewKey = `${ui.layout}|${ui.view}|${ui.activeListId || ''}|${ui.activeTag || ''}`;
+
   let mainContent = '';
   if (ui.layout === 'notes' && ui.view !== 'trash') mainContent = renderNotesView();
   else if (ui.layout === 'kanban' && ui.view !== 'trash') mainContent = renderKanbanView();
@@ -1502,6 +1526,28 @@ function render() {
   `;
 
   bindEvents();
+
+  const inspectorEl = root.querySelector('.inspector-scroll');
+  if (inspectorEl) {
+    inspectorEl.scrollTop = ui._lastRenderedTaskId === ui.selectedTaskId ? prevInspectorScroll : 0;
+  }
+  const contentEl = root.querySelector('.content-body');
+  if (contentEl) {
+    contentEl.scrollTop = ui._lastRenderedViewKey === nextViewKey ? prevContentScroll : 0;
+  }
+  const sidebarEl = root.querySelector('.sidebar-scroll');
+  if (sidebarEl) sidebarEl.scrollTop = prevSidebarScroll;
+  const notesListEl = root.querySelector('.notes-list-scroll');
+  if (notesListEl) notesListEl.scrollTop = prevNotesListScroll;
+  if (ui._lastRenderedNoteId === ui.selectedNoteId) {
+    const npEl = root.querySelector('.note-preview');
+    if (npEl) npEl.scrollTop = prevNotePreviewScroll;
+    const niEl = root.querySelector('#note-content-input');
+    if (niEl) niEl.scrollTop = prevNoteInputScroll;
+  }
+  ui._lastRenderedTaskId = ui.selectedTaskId;
+  ui._lastRenderedNoteId = ui.selectedNoteId;
+  ui._lastRenderedViewKey = nextViewKey;
 
   if (activeId) {
     const nextEl = document.getElementById(activeId);
@@ -1574,6 +1620,125 @@ function flushNoteSave(noteId, patch, immediate = false) {
   if (ui.noteSaveTimer) clearTimeout(ui.noteSaveTimer);
   if (immediate) run();
   else ui.noteSaveTimer = setTimeout(run, 420);
+}
+
+const EDITING_INPUT_IDS = new Set([
+  'note-content-input',
+  'note-title-input',
+  'note-tags-input',
+  'quick-add-input',
+  'qa-new-list-name',
+  'qa-new-tag-input',
+  'insp-desc-input',
+  'insp-title-input',
+  'insp-new-tag-input',
+  'insp-new-sub-input',
+  'paste-import-textarea',
+  'import-path-input',
+]);
+
+function isEditingTextInput() {
+  return EDITING_INPUT_IDS.has(document.activeElement?.id || '');
+}
+
+function setInspDescStatusText(text) {
+  ui.taskDescSaveStatus = text;
+  const stEl = document.getElementById('insp-desc-status');
+  if (stEl) stEl.textContent = text;
+}
+
+function flushTaskDescSave(taskId, description, immediate = false) {
+  if (!taskId) return;
+  const task = (ui.state?.tasks || []).find((t) => t.id === taskId);
+  if (task) task.description = description;
+  ui.pendingTaskDesc = { taskId, description };
+  setInspDescStatusText('未保存…');
+
+  const run = async () => {
+    ui.taskDescSaveTimer = null;
+    const desc = description;
+    setInspDescStatusText('保存中…');
+    try {
+      await invoke('update_task', { id: taskId, description: desc }, true);
+      if (ui.pendingTaskDesc && ui.pendingTaskDesc.taskId === taskId && ui.pendingTaskDesc.description === desc) {
+        ui.pendingTaskDesc = null;
+      }
+      if (ui.selectedTaskId === taskId && !ui.pendingTaskDesc) {
+        setInspDescStatusText('已保存');
+      }
+    } catch {
+      if (ui.selectedTaskId === taskId) {
+        setInspDescStatusText('保存失败');
+      }
+    }
+  };
+  if (ui.taskDescSaveTimer) {
+    clearTimeout(ui.taskDescSaveTimer);
+    ui.taskDescSaveTimer = null;
+  }
+  if (immediate) run();
+  else ui.taskDescSaveTimer = setTimeout(run, 420);
+}
+
+function flushPendingTaskEdits() {
+  const descEl = document.getElementById('insp-desc-input');
+  if (ui.selectedTaskId && descEl) {
+    const task = (ui.state?.tasks || []).find((t) => t.id === ui.selectedTaskId);
+    if (task && descEl.value !== (task.description || '')) {
+      flushTaskDescSave(ui.selectedTaskId, descEl.value, true);
+    }
+  }
+  if (ui.pendingTaskDesc && ui.taskDescSaveTimer) {
+    const { taskId, description } = ui.pendingTaskDesc;
+    flushTaskDescSave(taskId, description, true);
+  }
+  const titleEl = document.getElementById('insp-title-input');
+  if (ui.selectedTaskId && titleEl) {
+    const val = titleEl.value.trim();
+    const task = (ui.state?.tasks || []).find((t) => t.id === ui.selectedTaskId);
+    if (val && task && val !== task.title) {
+      task.title = val;
+      invoke('update_task', { id: task.id, title: val }, true).catch(() => {});
+    }
+  }
+}
+
+function bindMarkdownLinks(container) {
+  if (!container || !ui.transport?.openLink) return;
+  container.querySelectorAll('.md-link').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      const href = link.getAttribute('href');
+      if (!href) return;
+      e.preventDefault();
+      ui.transport.openLink(href).catch(() => {
+        try {
+          window.open(href, '_blank', 'noopener,noreferrer');
+        } catch {
+          // Ignore blocked popup inside sandbox
+        }
+      });
+    });
+  });
+}
+
+function bindInspectorDescCheckboxes(taskId) {
+  document.querySelectorAll('#insp-desc-preview .md-checkbox').forEach((cb) => {
+    cb.addEventListener('change', async () => {
+      const task = (ui.state?.tasks || []).find((t) => t.id === taskId);
+      if (!task) return;
+      const lineIndex = Number(cb.dataset.lineIndex);
+      const nextDesc = toggleMarkdownChecklistLine(task.description || '', lineIndex);
+      if (nextDesc === (task.description || '')) return;
+      task.description = nextDesc;
+      ui.pendingTaskDesc = null;
+      if (ui.taskDescSaveTimer) {
+        clearTimeout(ui.taskDescSaveTimer);
+        ui.taskDescSaveTimer = null;
+      }
+      ui.taskDescSaveStatus = '已保存';
+      await invoke('update_task', { id: taskId, description: nextDesc });
+    });
+  });
 }
 
 function updateQuickParsePreview() {
@@ -1920,8 +2085,13 @@ function bindEvents() {
   document.querySelectorAll('[data-task-id]').forEach((row) => {
     row.addEventListener('click', (e) => {
       if (e.target.closest('button') || e.target.closest('input')) return;
-      ui.selectedTaskId = row.dataset.taskId;
-      ui.inspectorDescPreview = false;
+      const nextId = row.dataset.taskId;
+      if (ui.selectedTaskId !== nextId) {
+        flushPendingTaskEdits();
+        ui.taskDescSaveStatus = '';
+        ui.inspectorDescPreview = false;
+      }
+      ui.selectedTaskId = nextId;
       render();
     });
   });
@@ -2044,6 +2214,23 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-note-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const curNote = ui.selectedNoteId ? (ui.state?.notes || []).find((n) => n.id === ui.selectedNoteId) : null;
+      const contentEl = document.getElementById('note-content-input');
+      const titleEl = document.getElementById('note-title-input');
+      if (curNote) {
+        const patch = {};
+        if (contentEl && contentEl.value !== (curNote.content || '')) {
+          curNote.content = contentEl.value;
+          patch.content = contentEl.value;
+        }
+        if (titleEl && titleEl.value !== (curNote.title || '')) {
+          curNote.title = titleEl.value;
+          patch.title = titleEl.value;
+        }
+        if (Object.keys(patch).length > 0) {
+          flushNoteSave(curNote.id, patch, true);
+        }
+      }
       ui.noteEditorMode = btn.dataset.noteMode;
       render();
     });
@@ -2144,10 +2331,28 @@ function bindEvents() {
   // Inspector bindings
   const inspTask = ui.selectedTaskId ? (ui.state?.tasks || []).find((t) => t.id === ui.selectedTaskId) : null;
   if (inspTask && ui.layout !== 'notes') {
-    document.getElementById('close-inspector-btn')?.addEventListener('click', () => { ui.selectedTaskId = null; render(); });
+    let savedTitle = inspTask.title;
+    document.getElementById('close-inspector-btn')?.addEventListener('click', () => {
+      flushPendingTaskEdits();
+      ui.taskDescSaveStatus = '';
+      ui.selectedTaskId = null;
+      render();
+    });
+    document.getElementById('insp-title-input')?.addEventListener('input', (e) => {
+      const next = e.target.value;
+      inspTask.title = next;
+      const rowTitle = document.querySelector(`.task-row[data-task-id="${CSS.escape ? CSS.escape(inspTask.id) : inspTask.id}"] .task-row-title`);
+      if (rowTitle) rowTitle.textContent = next;
+      const cardTitle = document.querySelector(`.kanban-card[data-task-id="${CSS.escape ? CSS.escape(inspTask.id) : inspTask.id}"] .kanban-card-title`);
+      if (cardTitle) cardTitle.textContent = next;
+    });
     document.getElementById('insp-title-input')?.addEventListener('blur', async (e) => {
       const val = e.target.value.trim();
-      if (val && val !== inspTask.title) await invoke('update_task', { id: inspTask.id, title: val });
+      if (val && val !== savedTitle) {
+        savedTitle = val;
+        inspTask.title = val;
+        await invoke('update_task', { id: inspTask.id, title: val }, true);
+      }
     });
     document.querySelectorAll('[data-insp-status]').forEach((btn) => {
       btn.addEventListener('click', () => invoke('update_task', { id: inspTask.id, status: btn.dataset.inspStatus }));
@@ -2227,14 +2432,42 @@ function bindEvents() {
       });
     });
     document.getElementById('insp-desc-toggle')?.addEventListener('click', () => {
+      if (!ui.inspectorDescPreview) {
+        const descEl = document.getElementById('insp-desc-input');
+        if (descEl && descEl.value !== (inspTask.description || '')) {
+          flushTaskDescSave(inspTask.id, descEl.value, true);
+        } else if (ui.taskDescSaveTimer && ui.pendingTaskDesc?.taskId === inspTask.id) {
+          flushTaskDescSave(inspTask.id, ui.pendingTaskDesc.description, true);
+        }
+      }
       ui.inspectorDescPreview = !ui.inspectorDescPreview;
       render();
-    });
-    document.getElementById('insp-desc-input')?.addEventListener('blur', async (e) => {
-      if (e.target.value !== inspTask.description) {
-        await invoke('update_task', { id: inspTask.id, description: e.target.value });
+      const fieldEl = document.getElementById('insp-desc-field');
+      if (fieldEl && typeof fieldEl.scrollIntoView === 'function') {
+        fieldEl.scrollIntoView({ block: 'nearest' });
+      }
+      if (!ui.inspectorDescPreview) {
+        document.getElementById('insp-desc-input')?.focus({ preventScroll: true });
       }
     });
+    document.getElementById('insp-desc-input')?.addEventListener('input', (e) => {
+      flushTaskDescSave(inspTask.id, e.target.value, false);
+    });
+    document.getElementById('insp-desc-input')?.addEventListener('blur', (e) => {
+      flushTaskDescSave(inspTask.id, e.target.value, true);
+    });
+    const inspPreviewEl = document.getElementById('insp-desc-preview');
+    if (inspPreviewEl) {
+      bindInspectorDescCheckboxes(inspTask.id);
+      bindMarkdownLinks(inspPreviewEl);
+      inspPreviewEl.addEventListener('dblclick', (e) => {
+        if (e.target.closest('input, label, a, button')) return;
+        ui.inspectorDescPreview = false;
+        render();
+        document.getElementById('insp-desc-input')?.focus({ preventScroll: true });
+        document.getElementById('insp-desc-field')?.scrollIntoView({ block: 'nearest' });
+      });
+    }
     document.getElementById('insp-start-pomo-btn')?.addEventListener('click', () => {
       ui.pomoTaskId = inspTask.id;
       ui.pomoMode = 'focus';
@@ -2244,7 +2477,10 @@ function bindEvents() {
       else render();
     });
     document.getElementById('insp-agent-btn')?.addEventListener('click', async () => {
-      const text = `请帮我拆解并推进这个任务：\n- 标题：${inspTask.title}\n- 优先级：P${inspTask.priority}\n- 截止：${inspTask.dueDate || '未设'}\n- 备注：${inspTask.description || '无'}`;
+      flushPendingTaskEdits();
+      const liveTitle = document.getElementById('insp-title-input')?.value?.trim() || inspTask.title;
+      const liveDesc = document.getElementById('insp-desc-input')?.value ?? inspTask.description ?? '';
+      const text = `请帮我拆解并推进这个任务：\n- 标题：${liveTitle}\n- 优先级：P${inspTask.priority}\n- 截止：${inspTask.dueDate || '未设'}\n- 备注：${liveDesc || '无'}`;
       if (ui.transport?.canMessageAgent && ui.transport.sendToAgent) {
         try {
           await ui.transport.sendToAgent(text);
@@ -2267,6 +2503,14 @@ function bindEvents() {
     });
     document.getElementById('insp-delete-btn')?.addEventListener('click', async () => {
       const id = inspTask.id;
+      if (ui.pendingTaskDesc?.taskId === id) {
+        ui.pendingTaskDesc = null;
+        if (ui.taskDescSaveTimer) {
+          clearTimeout(ui.taskDescSaveTimer);
+          ui.taskDescSaveTimer = null;
+        }
+      }
+      ui.taskDescSaveStatus = '';
       ui.selectedTaskId = null;
       await invoke('delete_task', { id, permanent: false });
       showToast('已移入回收站', '撤销', async () => {
@@ -2508,17 +2752,24 @@ function bindEvents() {
 }
 
 function bindNoteCheckboxes(noteId) {
+  const previewEl = document.getElementById('note-preview-area');
+  bindMarkdownLinks(previewEl);
   document.querySelectorAll('#note-preview-area .md-checkbox').forEach((cb) => {
     cb.addEventListener('change', async () => {
+      const activeNote = (ui.state?.notes || []).find((n) => n.id === noteId);
+      const contentEl = document.getElementById('note-content-input');
+      const liveSource = contentEl ? contentEl.value : (activeNote?.content || '');
       const lineIndex = Number(cb.dataset.lineIndex);
-      const sc = await invoke('sync_state', {
-        action: 'toggle_note_checklist',
-        payload: { noteId, lineIndex },
-      });
-      if (sc?.result) {
-        const contentEl = document.getElementById('note-content-input');
-        if (contentEl) contentEl.value = sc.result.content;
+      const nextContent = toggleMarkdownChecklistLine(liveSource, lineIndex);
+      if (nextContent === liveSource) return;
+      if (ui.noteSaveTimer) {
+        clearTimeout(ui.noteSaveTimer);
+        ui.noteSaveTimer = null;
       }
+      if (activeNote) activeNote.content = nextContent;
+      if (contentEl) contentEl.value = nextContent;
+      ui.noteSaveStatus = '已保存';
+      await invoke('update_note', { id: noteId, content: nextContent });
     });
   });
 }
@@ -2555,6 +2806,12 @@ async function bootstrap() {
   ui.transport = await createTransport({
     onStatePush: (sc) => {
       if (sc?.lists && sc?.tasks) {
+        if (ui.state && typeof sc.revision === 'number' && sc.revision <= ui.state.revision) {
+          return;
+        }
+        if (ui.state && (ui.draft.openPopover || isEditingTextInput() || ui.pendingTaskDesc || ui.noteSaveTimer)) {
+          return;
+        }
         if (sc.initialView && !ui.state) ui.view = sc.initialView;
         if (sc.initialLayout && !ui.state) ui.layout = sc.initialLayout;
         applyStateSnapshot(sc);
@@ -2588,21 +2845,14 @@ async function bootstrap() {
   if (ui.transport.mode === 'mcp-app') {
     const syncSilent = async () => {
       if (document.visibilityState !== 'visible') return;
-      // Do not clobber active text inputs or open quick-add popovers while interacting
-      if (ui.draft.openPopover) return;
-      const activeId = document.activeElement?.id;
-      if (
-        activeId === 'note-content-input' ||
-        activeId === 'note-title-input' ||
-        activeId === 'quick-add-input' ||
-        activeId === 'qa-new-list-name' ||
-        activeId === 'qa-new-tag-input'
-      ) return;
+      // Do not clobber active text inputs, pending saves, or open quick-add popovers while interacting
+      if (ui.draft.openPopover || isEditingTextInput() || ui.pendingTaskDesc || ui.noteSaveTimer) return;
       try {
         const rev = ui.state?.revision ?? 0;
         const res = await ui.transport.callTool('get_workspace_state', { ifRevisionChangedFrom: rev });
         const next = res?.structuredContent;
         if (next && !next.unchanged && next.lists) {
+          if (isEditingTextInput() || ui.pendingTaskDesc || ui.noteSaveTimer) return;
           applyStateSnapshot(next);
           render();
         }
