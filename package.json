@@ -1,0 +1,32 @@
+{
+  "name": "clearnote-todo",
+  "version": "1.0.0",
+  "description": "ClearNote — Dual-mode TODOList & Markdown Notepad (Google Antigravity MCP App Board Plugin + Standalone Desktop App)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "clearnote-todo": "./src/server/standalone-server.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node src/server/standalone-server.mjs --open",
+    "start:headless": "node src/server/standalone-server.mjs --no-open",
+    "test": "node --test tests/*.test.mjs",
+    "validate": "node scripts/validate-plugin.mjs",
+    "install-plugin": "bash scripts/install-agy-plugin.sh"
+  },
+  "keywords": [
+    "todo",
+    "kanban",
+    "markdown",
+    "notepad",
+    "pomodoro",
+    "eisenhower-matrix",
+    "antigravity",
+    "mcp-app",
+    "plugin"
+  ]
+}

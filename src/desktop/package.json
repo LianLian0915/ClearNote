@@ -1,0 +1,12 @@
+{
+  "name": "clearnote-desktop",
+  "version": "1.0.0",
+  "description": "Optional Electron native desktop shell for ClearNote TODOList & Markdown Notepad",
+  "main": "electron-main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

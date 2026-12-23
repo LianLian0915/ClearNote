@@ -1,0 +1,721 @@
+/**
+ * Dual-mode transport adapter for ClearNote UI:
+ *   1. 'mcp-app':     Google Antigravity / SEP-1865 sandboxed iframe JSON-RPC over postMessage
+ *   2. 'standalone':  Local Node HTTP + SSE server (127.0.0.1)
+ *   3. 'offline':     Pure client-side store (try/catch localStorage + memory fallback)
+ */
+import { getLocalDateStr, addDaysToDateStr, computeNextDueDate, parseQuickTask } from '../shared/quick-parse.mjs';
+
+const OFFLINE_STORAGE_KEY = 'clearnote_todo_offline_v1';
+
+function safeStorageGet(key) {
+  try {
+    return window.localStorage ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    if (window.localStorage) window.localStorage.setItem(key, val);
+  } catch {
+    // Sandboxed iframe or quota exceeded — ignore safely
+  }
+}
+
+function clientId(prefix) {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildOfflineSeed() {
+  const today = getLocalDateStr();
+  const tomorrow = addDaysToDateStr(today, 1);
+  const inThree = addDaysToDateStr(today, 3);
+  const ts = new Date().toISOString();
+  return {
+    version: 1,
+    revision: 1,
+    lists: [
+      { id: 'work', name: '工作', color: '#2F6FED', icon: 'briefcase', order: 0 },
+      { id: 'personal', name: '个人', color: '#16A34A', icon: 'home', order: 1 },
+      { id: 'learning', name: '学习', color: '#D97706', icon: 'book', order: 2 },
+    ],
+    tasks: [
+      {
+        id: 'task_seed_1',
+        title: '整理 Q1 产品路线图并确认里程碑',
+        description: '参考本周评审结论，重点对齐：\n- [x] 汇总各模块需求优先级\n- [ ] 核对研发排期与依赖风险\n- [ ] 发出评审会议纪要',
+        listId: 'work',
+        status: 'in_progress',
+        priority: 1,
+        urgent: true,
+        important: true,
+        dueDate: today,
+        dueTime: '17:00',
+        recurrence: 'none',
+        tags: ['产品', '评审'],
+        subtasks: [
+          { id: 'sub_1', title: '汇总核心用户反馈', done: true },
+          { id: 'sub_2', title: '拉齐前后端排期表', done: false },
+          { id: 'sub_3', title: '确认发布验收标准', done: false },
+        ],
+        flagged: true,
+        order: 0,
+        pomodoroCount: 2,
+        linkedNoteIds: ['note_seed_2'],
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: 'task_seed_2',
+        title: '每日晨间复盘与今日 3 件重点任务',
+        description: '花 5 分钟检查昨日遗留，确认今天最重要的 3 件事。',
+        listId: 'personal',
+        status: 'todo',
+        priority: 2,
+        urgent: false,
+        important: true,
+        dueDate: today,
+        dueTime: '09:30',
+        recurrence: 'weekdays',
+        tags: ['习惯', '复盘'],
+        subtasks: [],
+        flagged: false,
+        order: 1,
+        pomodoroCount: 0,
+        linkedNoteIds: [],
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: 'task_seed_3',
+        title: '购买无线机械键盘手托与替换键帽',
+        description: '对比胡桃木与硅胶材质，优先选择 75% 配列尺寸。',
+        listId: 'inbox',
+        status: 'todo',
+        priority: 3,
+        urgent: true,
+        important: false,
+        dueDate: tomorrow,
+        dueTime: null,
+        recurrence: 'none',
+        tags: ['购物'],
+        subtasks: [],
+        flagged: false,
+        order: 2,
+        pomodoroCount: 0,
+        linkedNoteIds: [],
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: 'task_seed_4',
+        title: '阅读《设计心理学》第 4 章并整理读书笔记',
+        description: '重点记录“概念模型”与“自然映射”在界面交互中的应用案例。',
+        listId: 'learning',
+        status: 'todo',
+        priority: 2,
+        urgent: false,
+        important: true,
+        dueDate: inThree,
+        dueTime: null,
+        recurrence: 'none',
+        tags: ['阅读', 'UX'],
+        subtasks: [
+          { id: 'sub_4', title: '精读第 4 章并划线', done: false },
+          { id: 'sub_5', title: '输出 3 条实践要点到记事本', done: false },
+        ],
+        flagged: false,
+        order: 3,
+        pomodoroCount: 1,
+        linkedNoteIds: [],
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: 'task_seed_5',
+        title: '体验 ClearNote 快速录入语法',
+        description: '试试在顶部输入框键入：`准备周报 !p1 @明天 #工作 +工作 ~每周`',
+        listId: 'personal',
+        status: 'done',
+        priority: 4,
+        urgent: false,
+        important: false,
+        dueDate: today,
+        dueTime: null,
+        recurrence: 'none',
+        tags: ['上手'],
+        subtasks: [],
+        flagged: false,
+        order: 4,
+        pomodoroCount: 0,
+        linkedNoteIds: ['note_seed_1'],
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: ts,
+        deletedAt: null,
+      },
+    ],
+    notes: [
+      {
+        id: 'note_seed_1',
+        title: '欢迎使用 ClearNote 记事本',
+        content: '# 欢迎使用 ClearNote\n\n一个同时支持 **Google Antigravity 看板插件** 与 **独立桌面应用** 的极简效率工具。\n\n## 快速录入语法\n- `#标签` — 自动添加标签（如 `#工作`）\n- `!p1` / `!p2` / `!p3` / `!p4` — 设置优先级\n- `@今天` / `@明天` / `@下周一` / `@2026-12-31` — 设置截止日期\n- `+清单名` — 归类到清单\n- `~每天` / `~工作日` / `~每周` / `~每月` — 重复任务\n\n## 上手清单（点击可直接勾选）\n- [x] 打开 ClearNote 熟悉四视图\n- [ ] 在顶部试着录入一条带 `!p1 @今天 #测试` 的任务\n- [ ] 点击右上角 **番茄钟** 开启 25 分钟专注\n- [ ] 按 `Ctrl+K` 唤起全局命令面板',
+        folder: '指南',
+        tags: ['上手', '快捷键'],
+        color: 'sand',
+        pinned: true,
+        linkedTaskIds: ['task_seed_5'],
+        createdAt: ts,
+        updatedAt: ts,
+        deletedAt: null,
+      },
+      {
+        id: 'note_seed_2',
+        title: '产品评审会议纪要 · 模板',
+        content: `## 会议信息\n- 时间：${today} 14:00\n- 主题：Q1 路线图与核心体验优化\n\n## 行动项\n- [ ] 输出设计稿与核心交互验收清单\n- [ ] 补齐核心逻辑自动化单测\n- [ ] 周五前完成内部试用反馈收集`,
+        folder: '工作',
+        tags: ['会议', '产品'],
+        color: 'sky',
+        pinned: false,
+        linkedTaskIds: ['task_seed_1'],
+        createdAt: ts,
+        updatedAt: ts,
+        deletedAt: null,
+      },
+    ],
+    pomodoroLog: [
+      { id: 'pomo_seed_1', taskId: 'task_seed_1', durationMinutes: 25, mode: 'focus', completedAt: ts },
+    ],
+    settings: {
+      theme: 'system',
+      defaultView: 'today',
+      pomodoroMinutes: 25,
+      shortBreakMinutes: 5,
+      longBreakMinutes: 15,
+    },
+  };
+}
+
+function computeClientStats(state) {
+  const todayStr = getLocalDateStr();
+  const weekEndStr = addDaysToDateStr(todayStr, 7);
+  const byList = { inbox: 0 };
+  for (const l of state.lists) byList[l.id] = 0;
+  const byTag = {};
+  let today = 0;
+  let overdue = 0;
+  let todayDone = 0;
+  let upcoming = 0;
+  let flagged = 0;
+  let all = 0;
+  let completed = 0;
+  let trash = 0;
+
+  for (const t of state.tasks) {
+    if (t.deletedAt) { trash += 1; continue; }
+    if (t.status === 'done') {
+      completed += 1;
+      if ((t.completedAt && getLocalDateStr(new Date(t.completedAt)) === todayStr) || t.dueDate === todayStr) {
+        todayDone += 1;
+      }
+      continue;
+    }
+    all += 1;
+    if (Object.prototype.hasOwnProperty.call(byList, t.listId)) byList[t.listId] += 1;
+    else byList.inbox += 1;
+    for (const tg of t.tags || []) byTag[tg] = (byTag[tg] || 0) + 1;
+    if (t.flagged) flagged += 1;
+    if (t.dueDate) {
+      if (t.dueDate < todayStr) { overdue += 1; today += 1; }
+      else if (t.dueDate === todayStr) today += 1;
+      else if (t.dueDate <= weekEndStr) upcoming += 1;
+    }
+  }
+  let notes = 0;
+  for (const n of state.notes) {
+    if (n.deletedAt) trash += 1;
+    else {
+      notes += 1;
+      for (const tg of n.tags || []) byTag[tg] = (byTag[tg] || 0) + 1;
+    }
+  }
+  const todayPomodoros = (state.pomodoroLog || []).filter(
+    (p) => p && p.mode === 'focus' && p.completedAt && getLocalDateStr(new Date(p.completedAt)) === todayStr
+  ).length;
+  return { inbox: byList.inbox, today, overdue, todayDone, upcoming, flagged, all, completed, notes, trash, todayPomodoros, byList, byTag };
+}
+
+function createOfflineEngine() {
+  let state;
+  try {
+    const saved = safeStorageGet(OFFLINE_STORAGE_KEY);
+    state = saved ? JSON.parse(saved) : buildOfflineSeed();
+  } catch {
+    state = buildOfflineSeed();
+  }
+  const save = () => {
+    state.revision = (state.revision || 0) + 1;
+    safeStorageSet(OFFLINE_STORAGE_KEY, JSON.stringify(state));
+  };
+  const snap = () => ({
+    ...JSON.parse(JSON.stringify(state)),
+    dataFile: '浏览器本地预览（独立内存/localStorage）',
+    stats: computeClientStats(state),
+  });
+  const callTool = async (name, args = {}) => {
+    const ts = new Date().toISOString();
+    switch (name) {
+      case 'get_workspace_state':
+      case 'open_todo_board': {
+        if (args.ifRevisionChangedFrom === state.revision) {
+          return { structuredContent: { unchanged: true, revision: state.revision } };
+        }
+        return { structuredContent: { ...snap(), initialView: args.view || state.settings.defaultView, initialLayout: args.layout || null } };
+      }
+      case 'create_task': {
+        const parsed = args.quickParse !== false ? parseQuickTask(args.title, state.lists) : { title: args.title, tags: [] };
+        const priority = Number(args.priority ?? parsed.priority) || 4;
+        const minOrder = state.tasks.reduce((acc, t) => Math.min(acc, t.order), 0);
+        const task = {
+          id: clientId('task'),
+          title: parsed.title || args.title,
+          description: args.description || '',
+          listId: args.listId || parsed.listId || 'inbox',
+          status: args.status || 'todo',
+          priority,
+          urgent: typeof args.urgent === 'boolean' ? args.urgent : (priority === 1 || priority === 3),
+          important: typeof args.important === 'boolean' ? args.important : priority <= 2,
+          dueDate: args.dueDate !== undefined ? args.dueDate : (parsed.dueDate || null),
+          dueTime: args.dueTime || null,
+          recurrence: args.recurrence || parsed.recurrence || 'none',
+          tags: Array.from(new Set([...(parsed.tags || []), ...(args.tags || [])])),
+          subtasks: Array.isArray(args.subtasks) ? args.subtasks : [],
+          flagged: Boolean(args.flagged),
+          order: minOrder - 1,
+          pomodoroCount: 0,
+          linkedNoteIds: [],
+          createdAt: ts,
+          updatedAt: ts,
+          completedAt: args.status === 'done' ? ts : null,
+          deletedAt: null,
+        };
+        state.tasks.push(task);
+        save();
+        return { structuredContent: { task, state: snap() } };
+      }
+      case 'update_task': {
+        const task = state.tasks.find((t) => t.id === args.id);
+        if (!task) throw new Error('任务不存在');
+        const { id: _id, ...patch } = args;
+        Object.assign(task, patch, { updatedAt: ts });
+        if (patch.status === 'done') task.completedAt = task.completedAt || ts;
+        if (patch.status && patch.status !== 'done') task.completedAt = null;
+        save();
+        return { structuredContent: { task, state: snap() } };
+      }
+      case 'toggle_task': {
+        const task = state.tasks.find((t) => t.id === args.id);
+        if (!task) throw new Error('任务不存在');
+        let nextTask = null;
+        if (task.status === 'done') {
+          task.status = 'todo';
+          task.completedAt = null;
+        } else {
+          task.status = 'done';
+          task.completedAt = ts;
+          if (task.recurrence && task.recurrence !== 'none') {
+            nextTask = {
+              ...JSON.parse(JSON.stringify(task)),
+              id: clientId('task'),
+              status: 'todo',
+              dueDate: computeNextDueDate(task.dueDate, task.recurrence),
+              completedAt: null,
+              createdAt: ts,
+              updatedAt: ts,
+              pomodoroCount: 0,
+              subtasks: (task.subtasks || []).map((s) => ({ ...s, id: clientId('sub'), done: false })),
+            };
+            task.recurrence = 'none';
+            state.tasks.push(nextTask);
+          }
+        }
+        task.updatedAt = ts;
+        save();
+        return { structuredContent: { task, nextTask, state: snap() } };
+      }
+      case 'delete_task': {
+        const idx = state.tasks.findIndex((t) => t.id === args.id);
+        if (idx === -1) throw new Error('任务不存在');
+        if (args.permanent) state.tasks.splice(idx, 1);
+        else { state.tasks[idx].deletedAt = ts; state.tasks[idx].updatedAt = ts; }
+        save();
+        return { structuredContent: { state: snap() } };
+      }
+      case 'create_note': {
+        const note = {
+          id: clientId('note'),
+          title: args.title || '新笔记',
+          content: args.content || '',
+          folder: args.folder || '',
+          tags: Array.isArray(args.tags) ? args.tags : [],
+          color: args.color || 'default',
+          pinned: Boolean(args.pinned),
+          linkedTaskIds: [],
+          createdAt: ts,
+          updatedAt: ts,
+          deletedAt: null,
+        };
+        state.notes.unshift(note);
+        save();
+        return { structuredContent: { note, state: snap() } };
+      }
+      case 'update_note': {
+        const note = state.notes.find((n) => n.id === args.id);
+        if (!note) throw new Error('笔记不存在');
+        const { id: _nid, ...patch } = args;
+        Object.assign(note, patch, { updatedAt: ts });
+        save();
+        return { structuredContent: { note, state: snap() } };
+      }
+      case 'delete_note': {
+        const idx = state.notes.findIndex((n) => n.id === args.id);
+        if (idx === -1) throw new Error('笔记不存在');
+        if (args.permanent) state.notes.splice(idx, 1);
+        else { state.notes[idx].deletedAt = ts; state.notes[idx].updatedAt = ts; }
+        save();
+        return { structuredContent: { state: snap() } };
+      }
+      case 'manage_list': {
+        if (args.action === 'create') {
+          state.lists.push({ id: clientId('list'), name: args.name, color: args.color || '#2F6FED', icon: 'list', order: state.lists.length });
+        } else if (args.action === 'update') {
+          const l = state.lists.find((x) => x.id === args.id);
+          if (l) { if (args.name) l.name = args.name; if (args.color) l.color = args.color; }
+        } else if (args.action === 'delete') {
+          state.lists = state.lists.filter((x) => x.id !== args.id);
+          state.tasks.forEach((t) => { if (t.listId === args.id) t.listId = 'inbox'; });
+        }
+        save();
+        return { structuredContent: { state: snap() } };
+      }
+      case 'record_pomodoro': {
+        const entry = { id: clientId('pomo'), taskId: args.taskId || null, durationMinutes: args.durationMinutes || 25, mode: args.mode || 'focus', completedAt: ts };
+        state.pomodoroLog.push(entry);
+        if (entry.mode === 'focus' && entry.taskId) {
+          const t = state.tasks.find((x) => x.id === entry.taskId);
+          if (t) t.pomodoroCount = (t.pomodoroCount || 0) + 1;
+        }
+        save();
+        return { structuredContent: { entry, state: snap() } };
+      }
+      case 'sync_state': {
+        const p = args.payload || {};
+        if (args.action === 'reorder_tasks') {
+          (p.orderedIds || []).forEach((id, i) => {
+            const t = state.tasks.find((x) => x.id === id);
+            if (t) {
+              t.order = i;
+              if (p.statusOverride) {
+                t.status = p.statusOverride;
+                t.completedAt = p.statusOverride === 'done' ? ts : null;
+              }
+            }
+          });
+          save();
+        } else if (args.action === 'restore_task') {
+          const t = state.tasks.find((x) => x.id === p.id);
+          if (t) { t.deletedAt = null; save(); }
+        } else if (args.action === 'restore_note') {
+          const n = state.notes.find((x) => x.id === p.id);
+          if (n) { n.deletedAt = null; save(); }
+        } else if (args.action === 'empty_trash') {
+          state.tasks = state.tasks.filter((t) => !t.deletedAt);
+          state.notes = state.notes.filter((n) => !n.deletedAt);
+          save();
+        } else if (args.action === 'toggle_note_checklist') {
+          const n = state.notes.find((x) => x.id === p.noteId);
+          if (n) {
+            const lines = n.content.split(/\r?\n/);
+            const m = lines[p.lineIndex]?.match(/^(\s*[-*]\s+)\[([ xX])\](.*)$/);
+            if (m) {
+              lines[p.lineIndex] = `${m[1]}[${m[2] === ' ' ? 'x' : ' '}]${m[3]}`;
+              n.content = lines.join('\n');
+              n.updatedAt = ts;
+              save();
+            }
+          }
+        } else if (args.action === 'convert_note_to_task') {
+          const n = state.notes.find((x) => x.id === p.noteId);
+          if (n) {
+            const task = {
+              id: clientId('task'),
+              title: n.title,
+              description: n.content,
+              listId: 'inbox',
+              status: 'todo',
+              priority: 2,
+              urgent: false,
+              important: true,
+              dueDate: getLocalDateStr(),
+              dueTime: null,
+              recurrence: 'none',
+              tags: [...(n.tags || [])],
+              subtasks: [],
+              flagged: false,
+              order: -100,
+              pomodoroCount: 0,
+              linkedNoteIds: [n.id],
+              createdAt: ts,
+              updatedAt: ts,
+              completedAt: null,
+              deletedAt: null,
+            };
+            state.tasks.push(task);
+            save();
+            return { structuredContent: { result: { task, note: n }, state: snap() } };
+          }
+        } else if (args.action === 'update_settings') {
+          Object.assign(state.settings, p);
+          save();
+        } else if (args.action === 'export_data') {
+          return { structuredContent: { exportPayload: { exportedAt: ts, app: 'clearnote-todo', version: 1, data: state } } };
+        } else if (args.action === 'export_today_markdown') {
+          const todayStr = getLocalDateStr();
+          const due = state.tasks.filter((t) => !t.deletedAt && t.dueDate === todayStr);
+          const md = [`# ClearNote 今日待办（${todayStr}）`, '', ...due.map((t) => `- [${t.status === 'done' ? 'x' : ' '}] ${t.title}`)].join('\n');
+          return { structuredContent: { markdown: md } };
+        } else if (args.action === 'import_data') {
+          const incoming = p.data?.data || p.data || p;
+          if (incoming && Array.isArray(incoming.tasks)) {
+            state = incoming;
+            save();
+          }
+        }
+        return { structuredContent: { state: snap() } };
+      }
+      default:
+        return { structuredContent: { state: snap() } };
+    }
+  };
+  return { callTool };
+}
+
+/**
+ * Concurrency-limited promise queue (caps tools/call at 2 to stay safely under AGY's 4-call limit).
+ */
+function createLimiter(maxConcurrent = 2) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= maxConcurrent || queue.length === 0) return;
+    active += 1;
+    const { fn, resolve, reject } = queue.shift();
+    Promise.resolve()
+      .then(fn)
+      .then(resolve, reject)
+      .finally(() => {
+        active -= 1;
+        next();
+      });
+  };
+  return (fn) =>
+    new Promise((resolve, reject) => {
+      queue.push({ fn, resolve, reject });
+      next();
+    });
+}
+
+function applyHostContextStyles(hostContext) {
+  if (!hostContext) return;
+  const root = document.documentElement;
+  if (hostContext.theme === 'dark' || hostContext.theme === 'light') {
+    root.dataset.hostTheme = hostContext.theme;
+  }
+  const vars = hostContext.styles && hostContext.styles.variables;
+  if (vars && typeof vars === 'object') {
+    for (const [k, v] of Object.entries(vars)) {
+      if (k.startsWith('--') && typeof v === 'string') {
+        root.style.setProperty(k, v);
+      }
+    }
+  }
+}
+
+export async function createTransport(callbacks = {}) {
+  const { onStatePush, onHostThemeChange, onToolInput } = callbacks;
+  const inIframe = window.parent && window.parent !== window;
+
+  // 1. Try standalone HTTP server first when not inside an iframe and on http(s)
+  if (!inIframe && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 900);
+      const res = await fetch('/api/health', { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const health = await res.json();
+        if (health && health.ok) {
+          let es = null;
+          try {
+            es = new EventSource('/api/events');
+            es.addEventListener('state_updated', async () => {
+              try {
+                const stRes = await fetch('/api/state', { cache: 'no-store' });
+                if (stRes.ok && onStatePush) onStatePush(await stRes.json());
+              } catch {
+                // Ignore transient error
+              }
+            });
+          } catch {
+            // EventSource optional
+          }
+          const callTool = async (tool, args = {}) => {
+            const rpcRes = await fetch('/api/rpc', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tool, arguments: args }),
+            });
+            if (!rpcRes.ok) throw new Error(`HTTP ${rpcRes.status}`);
+            const data = await rpcRes.json();
+            if (data.isError) throw new Error(data.content?.[0]?.text || '调用失败');
+            return data;
+          };
+          return {
+            mode: 'standalone',
+            modeLabel: '独立应用',
+            dataFile: health.dataFile || '',
+            canMessageAgent: false,
+            callTool,
+            sendToAgent: null,
+            destroy: () => { if (es) es.close(); },
+          };
+        }
+      }
+    } catch {
+      // Fall through to offline preview
+    }
+  }
+
+  // 2. Try MCP Apps postMessage handshake when embedded in an iframe
+  if (inIframe) {
+    let nextId = 1;
+    const pending = new Map();
+    const limit = createLimiter(2);
+    let hostCaps = {};
+
+    const onMessage = (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;
+      if (data.id !== undefined && pending.has(data.id)) {
+        const { resolve, reject } = pending.get(data.id);
+        pending.delete(data.id);
+        if (data.error) reject(new Error(data.error.message || JSON.stringify(data.error)));
+        else resolve(data.result);
+        return;
+      }
+      if (data.method === 'ui/notifications/host-context-changed') {
+        applyHostContextStyles(data.params);
+        if (onHostThemeChange) onHostThemeChange(data.params?.theme);
+      } else if (data.method === 'ui/notifications/tool-input') {
+        if (onToolInput) onToolInput(data.params?.arguments || {});
+      } else if (data.method === 'ui/notifications/tool-result') {
+        const sc = data.params?.structuredContent;
+        if (sc && onStatePush) onStatePush(sc);
+      }
+    };
+    window.addEventListener('message', onMessage);
+
+    const sendRequest = (method, params, timeoutMs = 1500) => {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Timeout waiting for ${method}`));
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: (res) => { clearTimeout(timer); resolve(res); },
+          reject: (err) => { clearTimeout(timer); reject(err); },
+        });
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
+    };
+
+    try {
+      const initResult = await sendRequest('ui/initialize', {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'ClearNote', version: '1.0.0' },
+        appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+      }, 900);
+
+      hostCaps = initResult?.hostCapabilities || {};
+      applyHostContextStyles(initResult?.hostContext);
+      if (onHostThemeChange) onHostThemeChange(initResult?.hostContext?.theme);
+
+      window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+
+      // Set up ResizeObserver for inline cards
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => {
+          const rect = document.documentElement.getBoundingClientRect();
+          window.parent.postMessage({
+            jsonrpc: '2.0',
+            method: 'ui/notifications/size-changed',
+            params: { width: Math.ceil(rect.width), height: Math.ceil(document.body.scrollHeight || rect.height) },
+          }, '*');
+        });
+        ro.observe(document.body);
+      }
+
+      const callTool = (name, args = {}) =>
+        limit(async () => {
+          const res = await sendRequest('tools/call', { name, arguments: args }, 8000);
+          if (res?.isError) throw new Error(res.content?.[0]?.text || 'MCP 工具调用失败');
+          return res;
+        });
+
+      const sendToAgent = async (text) => {
+        await sendRequest('ui/message', {
+          role: 'user',
+          content: { type: 'text', text },
+        }, 4000);
+      };
+
+      const canMessageAgent = Boolean(hostCaps && hostCaps.message !== false);
+
+      return {
+        mode: 'mcp-app',
+        modeLabel: 'AGY 看板',
+        dataFile: '',
+        canMessageAgent,
+        callTool,
+        sendToAgent,
+        destroy: () => window.removeEventListener('message', onMessage),
+      };
+    } catch {
+      // Not an MCP Apps host (e.g., standalone artifact iframe) — clean up and fall back to offline
+      window.removeEventListener('message', onMessage);
+    }
+  }
+
+  // 3. Offline preview mode (direct file:// or non-MCP artifact embed)
+  const offline = createOfflineEngine();
+  return {
+    mode: 'offline',
+    modeLabel: '本地预览',
+    dataFile: '浏览器本地存储',
+    canMessageAgent: false,
+    callTool: offline.callTool,
+    sendToAgent: null,
+    destroy: () => {},
+  };
+}

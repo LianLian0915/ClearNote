@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "clearnote-todo",
+  "displayName": "ClearNote 待办记事本",
+  "version": "1.0.0",
+  "description": "集成清单、看板、四象限、Markdown 记事本与番茄钟的双模式待办看板，与独立桌面应用实时共享同一份本地数据。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 ClearNote 待办看板管理今天的任务",
+    "显示今日待办简报卡片",
+    "帮我新建一条高优先级任务：评审 Q1 路线图 !p1 @明天 #工作"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "todo",
+    "kanban",
+    "markdown",
+    "notepad",
+    "pomodoro",
+    "eisenhower",
+    "board"
+  ]
+}

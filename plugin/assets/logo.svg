@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="ClearNote Logo">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E56145"/>
+      <stop offset="100%" stop-color="#BF3D24"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#5C180B" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+  <!-- ~10% transparent padding for light/dark theme legibility -->
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#bg)"/>
+  <!-- Notepad sheet -->
+  <g filter="url(#soft)">
+    <rect x="33" y="29" width="62" height="70" rx="10" fill="#FCFBF7"/>
+    <!-- Subtle top bar -->
+    <rect x="44" y="42" width="16" height="4" rx="2" fill="#D95338" opacity="0.28"/>
+    <!-- Checkmark row 1 -->
+    <circle cx="48" cy="59" r="6" fill="#D95338"/>
+    <path d="M45 59.2l2.1 2.1 4-4.2" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="60" y="56.5" width="24" height="5" rx="2.5" fill="#2A2E35"/>
+    <!-- Row 2 -->
+    <circle cx="48" cy="75" r="5.2" fill="none" stroke="#C7C2B8" stroke-width="2"/>
+    <rect x="60" y="72.5" width="19" height="5" rx="2.5" fill="#8D939C"/>
+    <!-- Row 3 -->
+    <circle cx="48" cy="89" r="5.2" fill="none" stroke="#C7C2B8" stroke-width="2"/>
+    <rect x="60" y="86.5" width="14" height="5" rx="2.5" fill="#C4C8CE"/>
+  </g>
+</svg>
