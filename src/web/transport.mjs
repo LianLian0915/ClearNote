@@ -396,17 +396,21 @@ function createOfflineEngine() {
         return { structuredContent: { state: snap() } };
       }
       case 'manage_list': {
+        let result = null;
         if (args.action === 'create') {
-          state.lists.push({ id: clientId('list'), name: args.name, color: args.color || '#2F6FED', icon: 'list', order: state.lists.length });
+          result = { id: clientId('list'), name: args.name, color: args.color || '#2F6FED', icon: 'list', order: state.lists.length };
+          state.lists.push(result);
         } else if (args.action === 'update') {
           const l = state.lists.find((x) => x.id === args.id);
-          if (l) { if (args.name) l.name = args.name; if (args.color) l.color = args.color; }
+          if (l) { if (args.name) l.name = args.name; if (args.color) l.color = args.color; result = l; }
         } else if (args.action === 'delete') {
+          const removed = state.lists.find((x) => x.id === args.id) || null;
           state.lists = state.lists.filter((x) => x.id !== args.id);
           state.tasks.forEach((t) => { if (t.listId === args.id) t.listId = 'inbox'; });
+          result = { deleted: removed };
         }
         save();
-        return { structuredContent: { state: snap() } };
+        return { structuredContent: { result, state: snap() } };
       }
       case 'record_pomodoro': {
         const entry = { id: clientId('pomo'), taskId: args.taskId || null, durationMinutes: args.durationMinutes || 25, mode: args.mode || 'focus', completedAt: ts };
@@ -535,6 +539,14 @@ function createLimiter(maxConcurrent = 2) {
     });
 }
 
+const HOST_COLOR_VAR_MAP = {
+  '--color-background-primary': '--agy-bg-primary',
+  '--color-background-secondary': '--agy-bg-secondary',
+  '--color-text-primary': '--agy-text-primary',
+  '--color-text-secondary': '--agy-text-secondary',
+  '--color-border-primary': '--agy-border-primary',
+};
+
 function applyHostContextStyles(hostContext) {
   if (!hostContext) return;
   const root = document.documentElement;
@@ -544,7 +556,10 @@ function applyHostContextStyles(hostContext) {
   const vars = hostContext.styles && hostContext.styles.variables;
   if (vars && typeof vars === 'object') {
     for (const [k, v] of Object.entries(vars)) {
-      if (k.startsWith('--') && typeof v === 'string') {
+      if (typeof v !== 'string') continue;
+      if (HOST_COLOR_VAR_MAP[k]) {
+        root.style.setProperty(HOST_COLOR_VAR_MAP[k], v);
+      } else if (k === '--font-sans' || k === '--font-mono') {
         root.style.setProperty(k, v);
       }
     }

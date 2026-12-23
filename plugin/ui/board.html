@@ -9,19 +9,21 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <style>
 /* ClearNote — Tactile Paper-and-Ink Modern Productivity Design System */
-:root {
-  --bg-canvas: var(--color-background-primary, #fcfbf9);
-  --bg-sidebar: var(--color-background-secondary, #f4f2ed);
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #fcfbf9;
+  --bg-sidebar: #f4f2ed;
   --bg-surface: #ffffff;
   --bg-surface-hover: #f8f6f2;
   --bg-subtle: #eeebe4;
   --bg-inset: #f3f1ec;
 
-  --text-primary: var(--color-text-primary, #1b1e23);
-  --text-secondary: var(--color-text-secondary, #5f6670);
+  --text-primary: #1b1e23;
+  --text-secondary: #5f6670;
   --text-muted: #8b919a;
 
-  --border: var(--color-border-primary, #e4e0d8);
+  --border: #e4e0d8;
   --border-strong: #d0cabf;
 
   --accent: #d95338;
@@ -66,18 +68,19 @@
 }
 
 :root[data-theme="dark"] {
-  --bg-canvas: var(--color-background-primary, #141619);
-  --bg-sidebar: var(--color-background-secondary, #191c21);
+  color-scheme: dark;
+  --bg-canvas: #141619;
+  --bg-sidebar: #191c21;
   --bg-surface: #1f2329;
   --bg-surface-hover: #252a32;
   --bg-subtle: #282e37;
   --bg-inset: #181b20;
 
-  --text-primary: var(--color-text-primary, #eef0f3);
-  --text-secondary: var(--color-text-secondary, #9ba3ae);
+  --text-primary: #eef0f3;
+  --text-secondary: #9ba3ae;
   --text-muted: #6f7783;
 
-  --border: var(--color-border-primary, #2b313a);
+  --border: #2b313a;
   --border-strong: #3a414d;
 
   --accent: #e56a50;
@@ -107,6 +110,28 @@
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.30);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* Blend Antigravity host colors ONLY when following host theme and light/dark match */
+:root[data-theme-source="host"][data-host-theme="light"][data-theme="light"] {
+  --bg-canvas: var(--agy-bg-primary, #fcfbf9);
+  --bg-sidebar: var(--agy-bg-secondary, #f4f2ed);
+  --text-primary: var(--agy-text-primary, #1b1e23);
+  --text-secondary: var(--agy-text-secondary, #5f6670);
+  --border: var(--agy-border-primary, #e4e0d8);
+}
+
+:root[data-theme-source="host"][data-host-theme="dark"][data-theme="dark"] {
+  --bg-canvas: var(--agy-bg-primary, #141619);
+  --bg-sidebar: var(--agy-bg-secondary, #191c21);
+  --text-primary: var(--agy-text-primary, #eef0f3);
+  --text-secondary: var(--agy-text-secondary, #9ba3ae);
+  --border: var(--agy-border-primary, #2b313a);
+}
+
+select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 *, *::before, *::after {
@@ -584,21 +609,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .quick-add-wrap {
   max-width: 820px;
   margin: 0 auto 14px;
+  position: relative;
 }
-.quick-add-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
+.quick-add-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-xs);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  overflow: visible;
 }
-.quick-add-box:focus-within {
+.quick-add-card:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.quick-add-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 8px 12px;
 }
 .quick-add-input {
   flex: 1;
@@ -607,8 +636,236 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: transparent;
   outline: none !important;
   font-size: 14px;
+  color: var(--text-primary);
 }
 .quick-add-input::placeholder {
+  color: var(--text-muted);
+}
+.quick-add-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-canvas);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+.qa-picker-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.qa-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.qa-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.qa-trigger.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.qa-trigger.prio-1 {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: var(--p1-soft);
+  color: var(--p1);
+  font-weight: 600;
+}
+.qa-trigger.prio-2 {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: var(--p2-soft);
+  color: var(--p2);
+  font-weight: 600;
+}
+.qa-trigger.prio-3 {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: var(--p3-soft);
+  color: var(--p3);
+  font-weight: 600;
+}
+.qa-trigger svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.qa-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 232px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 24px));
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 8px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qa-popover.align-right {
+  left: auto;
+  right: 0;
+}
+.qa-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 2px 4px;
+}
+.qa-option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.qa-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+}
+.qa-option svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.qa-option:hover {
+  background: var(--bg-subtle);
+}
+.qa-option.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.qa-option .qa-check {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.qa-option .qa-check svg {
+  width: 12px;
+  height: 12px;
+}
+.qa-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
+}
+.qa-tag-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+.qa-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: all 0.12s ease;
+}
+.qa-tag-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.qa-tag-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.qa-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qa-inline-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.qa-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.qa-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+.qa-swatches .swatch {
+  width: 17px;
+  height: 17px;
+}
+.qa-tags-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px 8px;
+  background: var(--bg-canvas);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+.insp-list-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.insp-list-row .insp-select {
+  flex: 1;
+  min-width: 0;
+}
+.insp-quick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 0 2px;
+}
+.insp-quick-tags-label {
+  width: 100%;
+  font-size: 11px;
   color: var(--text-muted);
 }
 .btn-primary {
@@ -1398,6 +1655,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .insp-title {
   width: 100%;
+  flex-shrink: 0;
+  min-height: 46px;
   border: none;
   background: transparent;
   font-size: 16.5px;
@@ -1904,6 +2163,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     right: 8px;
     left: 8px;
     width: auto;
+  }
+  .qa-popover,
+  .qa-popover.align-right {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 16px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    z-index: 70;
   }
 }
 
@@ -2734,17 +3005,21 @@ function createOfflineEngine() {
         return { structuredContent: { state: snap() } };
       }
       case 'manage_list': {
+        let result = null;
         if (args.action === 'create') {
-          state.lists.push({ id: clientId('list'), name: args.name, color: args.color || '#2F6FED', icon: 'list', order: state.lists.length });
+          result = { id: clientId('list'), name: args.name, color: args.color || '#2F6FED', icon: 'list', order: state.lists.length };
+          state.lists.push(result);
         } else if (args.action === 'update') {
           const l = state.lists.find((x) => x.id === args.id);
-          if (l) { if (args.name) l.name = args.name; if (args.color) l.color = args.color; }
+          if (l) { if (args.name) l.name = args.name; if (args.color) l.color = args.color; result = l; }
         } else if (args.action === 'delete') {
+          const removed = state.lists.find((x) => x.id === args.id) || null;
           state.lists = state.lists.filter((x) => x.id !== args.id);
           state.tasks.forEach((t) => { if (t.listId === args.id) t.listId = 'inbox'; });
+          result = { deleted: removed };
         }
         save();
-        return { structuredContent: { state: snap() } };
+        return { structuredContent: { result, state: snap() } };
       }
       case 'record_pomodoro': {
         const entry = { id: clientId('pomo'), taskId: args.taskId || null, durationMinutes: args.durationMinutes || 25, mode: args.mode || 'focus', completedAt: ts };
@@ -2873,6 +3148,14 @@ function createLimiter(maxConcurrent = 2) {
     });
 }
 
+const HOST_COLOR_VAR_MAP = {
+  '--color-background-primary': '--agy-bg-primary',
+  '--color-background-secondary': '--agy-bg-secondary',
+  '--color-text-primary': '--agy-text-primary',
+  '--color-text-secondary': '--agy-text-secondary',
+  '--color-border-primary': '--agy-border-primary',
+};
+
 function applyHostContextStyles(hostContext) {
   if (!hostContext) return;
   const root = document.documentElement;
@@ -2882,7 +3165,10 @@ function applyHostContextStyles(hostContext) {
   const vars = hostContext.styles && hostContext.styles.variables;
   if (vars && typeof vars === 'object') {
     for (const [k, v] of Object.entries(vars)) {
-      if (k.startsWith('--') && typeof v === 'string') {
+      if (typeof v !== 'string') continue;
+      if (HOST_COLOR_VAR_MAP[k]) {
+        root.style.setProperty(HOST_COLOR_VAR_MAP[k], v);
+      } else if (k === '--font-sans' || k === '--font-mono') {
         root.style.setProperty(k, v);
       }
     }
@@ -3140,7 +3426,62 @@ const ui = {
   dragTaskId: null,
   pollTimer: null,
   hostTheme: null,
+  draft: {
+    title: '',
+    listId: null,
+    listTouched: false,
+    tags: [],
+    priority: 4,
+    dueDate: null,
+    dueTouched: false,
+    openPopover: null, // null | 'list' | 'tags' | 'due' | 'prio'
+    newTagInput: '',
+    newListName: '',
+    newListColor: LIST_COLORS[0],
+  },
 };
+
+function getAllKnownTags() {
+  const seen = new Set();
+  for (const t of ui.state?.tasks || []) {
+    if (t.deletedAt) continue;
+    for (const tg of t.tags || []) {
+      const clean = String(tg || '').trim();
+      if (clean) seen.add(clean);
+    }
+  }
+  for (const n of ui.state?.notes || []) {
+    if (n.deletedAt) continue;
+    for (const tg of n.tags || []) {
+      const clean = String(tg || '').trim();
+      if (clean) seen.add(clean);
+    }
+  }
+  for (const tg of ui.draft.tags || []) {
+    const clean = String(tg || '').trim();
+    if (clean) seen.add(clean);
+  }
+  return Array.from(seen).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+function getEffectiveDraftListId() {
+  if (ui.draft.listTouched && ui.draft.listId) return ui.draft.listId;
+  return ui.activeListId || 'inbox';
+}
+
+function getEffectiveDraftDueDate() {
+  if (ui.draft.dueTouched) return ui.draft.dueDate;
+  if (ui.view === 'today' && !ui.activeListId) return getLocalDateStr();
+  return null;
+}
+
+function resetDraftDefaults() {
+  ui.draft.listTouched = false;
+  ui.draft.listId = null;
+  ui.draft.dueTouched = false;
+  ui.draft.dueDate = null;
+  ui.draft.openPopover = null;
+}
 
 function getRoot() {
   return document.getElementById('app');
@@ -3155,7 +3496,12 @@ function getEffectiveTheme() {
 }
 
 function applyTheme() {
-  document.documentElement.dataset.theme = getEffectiveTheme();
+  const pref = ui.state?.settings?.theme || 'system';
+  const effective = getEffectiveTheme();
+  const root = document.documentElement;
+  root.dataset.theme = effective;
+  root.dataset.themeSource = (pref === 'light' || pref === 'dark') ? 'manual' : 'host';
+  root.style.colorScheme = effective;
 }
 
 function showToast(message, actionLabel = null, actionFn = null, durationMs = 3200) {
@@ -3554,16 +3900,145 @@ function renderSubbar() {
 
 function renderQuickAddBar() {
   if (ui.view === 'trash' || ui.view === 'completed') return '';
+  const lists = ui.state?.lists || [];
+  const allTags = getAllKnownTags();
+  const activeListId = getEffectiveDraftListId();
+  const activeList = renderListName(activeListId);
+  const effectiveDue = getEffectiveDraftDueDate();
+  const dueInfo = effectiveDue ? formatDueLabel(effectiveDue, null) : null;
+  const prio = ui.draft.priority || 4;
+  const prioLabel = prio === 1 ? 'P1 紧急' : prio === 2 ? 'P2 重要' : prio === 3 ? 'P3 中' : '优先级';
+  const todayStr = getLocalDateStr();
+  const tomorrowStr = addDaysToDateStr(todayStr, 1);
+  const nextMonStr = getNextWeekdayDateStr(1, new Date(), true);
+  const openPop = ui.draft.openPopover;
+
+  const listPopover = openPop === 'list' ? `
+    <div class="qa-popover" data-qa-popover="list">
+      <div class="qa-popover-title">选择所属清单</div>
+      <div class="qa-option-list">
+        <button type="button" class="qa-option${activeListId === 'inbox' ? ' active' : ''}" data-qa-pick-list="inbox">
+          <span class="list-dot" style="background:var(--text-muted)"></span>
+          <span>收集箱</span>
+          ${activeListId === 'inbox' ? `<span class="qa-check">${ICONS.check}</span>` : ''}
+        </button>
+        ${lists.map((l) => `
+          <button type="button" class="qa-option${activeListId === l.id ? ' active' : ''}" data-qa-pick-list="${escapeHtml(l.id)}">
+            <span class="list-dot" style="background:${escapeHtml(l.color)}"></span>
+            <span>${escapeHtml(l.name)}</span>
+            ${activeListId === l.id ? `<span class="qa-check">${ICONS.check}</span>` : ''}
+          </button>`).join('')}
+      </div>
+      <div class="qa-divider"></div>
+      <div class="qa-inline-form" id="qa-new-list-form">
+        <div class="qa-popover-title" style="padding:0">快速新建清单</div>
+        <div class="qa-swatches">
+          ${LIST_COLORS.map((c) => `
+            <button type="button" class="swatch${ui.draft.newListColor === c ? ' active' : ''}" data-qa-list-color="${c}" style="background:${c}" aria-label="清单颜色"></button>`).join('')}
+        </div>
+        <div class="qa-inline-row">
+          <input type="text" class="qa-inline-input" id="qa-new-list-name" value="${escapeHtml(ui.draft.newListName || '')}" placeholder="输入新清单名称…" />
+          <button type="button" class="btn-primary" id="qa-create-list-btn" style="height:28px;padding:0 9px;font-size:12px">新建并选中</button>
+        </div>
+      </div>
+    </div>` : '';
+
+  const tagsPopover = openPop === 'tags' ? `
+    <div class="qa-popover" data-qa-popover="tags">
+      <div class="qa-popover-title">选择已有标签</div>
+      ${allTags.length > 0 ? `
+        <div class="qa-tag-grid">
+          ${allTags.map((tg) => {
+            const selected = (ui.draft.tags || []).includes(tg);
+            return `<button type="button" class="qa-tag-chip${selected ? ' active' : ''}" data-qa-toggle-tag="${escapeHtml(tg)}">#${escapeHtml(tg)}${selected ? ' ✓' : ''}</button>`;
+          }).join('')}
+        </div>` : `<div style="font-size:12px;color:var(--text-muted);padding:2px 4px">暂无已有标签，可在下方新建</div>`}
+      <div class="qa-divider"></div>
+      <div class="qa-inline-form" id="qa-new-tag-form">
+        <div class="qa-popover-title" style="padding:0">新建标签</div>
+        <div class="qa-inline-row">
+          <input type="text" class="qa-inline-input" id="qa-new-tag-input" value="${escapeHtml(ui.draft.newTagInput || '')}" placeholder="输入新标签名…" />
+          <button type="button" class="btn-primary" id="qa-create-tag-btn" style="height:28px;padding:0 9px;font-size:12px">新建</button>
+        </div>
+      </div>
+    </div>` : '';
+
+  const duePopover = openPop === 'due' ? `
+    <div class="qa-popover" data-qa-popover="due">
+      <div class="qa-popover-title">截止日期</div>
+      <div class="qa-option-list">
+        <button type="button" class="qa-option${effectiveDue === todayStr ? ' active' : ''}" data-qa-pick-due="${todayStr}">${ICONS.sun}<span>今天</span></button>
+        <button type="button" class="qa-option${effectiveDue === tomorrowStr ? ' active' : ''}" data-qa-pick-due="${tomorrowStr}">${ICONS.calendar}<span>明天</span></button>
+        <button type="button" class="qa-option${effectiveDue === nextMonStr ? ' active' : ''}" data-qa-pick-due="${nextMonStr}">${ICONS.calendar}<span>下周一</span></button>
+      </div>
+      <div class="qa-divider"></div>
+      <div class="qa-inline-row">
+        <input type="date" class="qa-inline-input" id="qa-due-date-input" value="${escapeHtml(effectiveDue || '')}" />
+        <button type="button" class="btn-secondary" data-qa-pick-due="" style="height:28px;padding:0 8px;font-size:12px">清除</button>
+      </div>
+    </div>` : '';
+
+  const prioPopover = openPop === 'prio' ? `
+    <div class="qa-popover align-right" data-qa-popover="prio">
+      <div class="qa-popover-title">优先级</div>
+      <div class="qa-option-list">
+        ${[
+          [1, 'P1 紧急', 'var(--p1)'],
+          [2, 'P2 重要', 'var(--p2)'],
+          [3, 'P3 中等', 'var(--p3)'],
+          [4, 'P4 普通', 'var(--p4)'],
+        ].map(([val, lbl, col]) => `
+          <button type="button" class="qa-option${prio === val ? ' active' : ''}" data-qa-pick-prio="${val}">
+            <span class="list-dot" style="background:${col}"></span>
+            <span>${lbl}</span>
+            ${prio === val ? `<span class="qa-check">${ICONS.check}</span>` : ''}
+          </button>`).join('')}
+      </div>
+    </div>` : '';
+
   return `
     <div class="quick-add-wrap">
-      <form class="quick-add-box" id="quick-add-form">
-        <span style="color:var(--accent);display:grid;place-items:center">${ICONS.plus}</span>
-        <input class="quick-add-input" id="quick-add-input" type="text" placeholder="添加任务… 支持 #标签 !p1 @今天/@明天 +清单 ~每天" autocomplete="off" />
-        <button type="submit" class="btn-primary" id="quick-add-submit">添加</button>
+      <form class="quick-add-card" id="quick-add-form">
+        <div class="quick-add-top">
+          <span style="color:var(--accent);display:grid;place-items:center;flex-shrink:0">${ICONS.plus}</span>
+          <input class="quick-add-input" id="quick-add-input" type="text" value="${escapeHtml(ui.draft.title || '')}" placeholder="输入任务标题，按回车添加…" autocomplete="off" />
+          <button type="submit" class="btn-primary" id="quick-add-submit">添加</button>
+        </div>
+        <div class="quick-add-toolbar">
+          <div class="qa-picker-wrap">
+            <button type="button" class="qa-trigger${openPop === 'list' ? ' active' : ''}" id="qa-list-btn" title="选择或新建清单">
+              <span class="list-dot" style="background:${escapeHtml(activeList.color)};width:8px;height:8px"></span>
+              <span>${escapeHtml(activeList.name)}</span>
+            </button>
+            ${listPopover}
+          </div>
+          <div class="qa-picker-wrap">
+            <button type="button" class="qa-trigger${openPop === 'tags' || ui.draft.tags.length > 0 ? ' active' : ''}" id="qa-tags-btn" title="选择或新建标签">
+              <span># 标签${ui.draft.tags.length > 0 ? ` (${ui.draft.tags.length})` : ''}</span>
+            </button>
+            ${tagsPopover}
+          </div>
+          <div class="qa-picker-wrap">
+            <button type="button" class="qa-trigger${openPop === 'due' || dueInfo ? ' active' : ''}" id="qa-due-btn" title="设置截止日期">
+              ${ICONS.calendar}
+              <span>${dueInfo ? escapeHtml(dueInfo.text) : '截止日期'}</span>
+            </button>
+            ${duePopover}
+          </div>
+          <div class="qa-picker-wrap">
+            <button type="button" class="qa-trigger${prio < 4 ? ` prio-${prio}` : ''}${openPop === 'prio' && prio === 4 ? ' active' : ''}" id="qa-prio-btn" title="设置优先级">
+              ${ICONS.flag}
+              <span>${prioLabel}</span>
+            </button>
+            ${prioPopover}
+          </div>
+        </div>
+        ${ui.draft.tags.length > 0 ? `
+          <div class="qa-tags-selected">
+            ${ui.draft.tags.map((tg) => `
+              <span class="tag-pill-rem">#${escapeHtml(tg)} <button type="button" data-qa-remove-tag="${escapeHtml(tg)}" aria-label="移除标签">×</button></span>`).join('')}
+          </div>` : ''}
       </form>
-      <div class="quick-parse-preview" id="quick-parse-preview">
-        <span class="parse-hint">提示：试试输入 <code>提交方案 !p1 @明天 #工作 +工作</code></span>
-      </div>
     </div>
   `;
 }
@@ -3949,10 +4424,13 @@ function renderInspector() {
         <div class="insp-row">
           <div class="insp-field">
             <span class="insp-label">所属清单</span>
-            <select class="insp-select" id="insp-list-select">
-              <option value="inbox"${task.listId === 'inbox' ? ' selected' : ''}>收集箱</option>
-              ${lists.map((l) => `<option value="${escapeHtml(l.id)}"${task.listId === l.id ? ' selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
-            </select>
+            <div class="insp-list-row">
+              <select class="insp-select" id="insp-list-select">
+                <option value="inbox"${task.listId === 'inbox' ? ' selected' : ''}>收集箱</option>
+                ${lists.map((l) => `<option value="${escapeHtml(l.id)}"${task.listId === l.id ? ' selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+              </select>
+              <button type="button" class="icon-btn" id="insp-new-list-btn" style="width:30px;height:30px;border:1px solid var(--border)" title="新建清单" aria-label="新建清单">${ICONS.plus}</button>
+            </div>
           </div>
           <div class="insp-field">
             <span class="insp-label">重复周期</span>
@@ -3996,9 +4474,16 @@ function renderInspector() {
               )
               .join('')}
           </div>
+          ${(() => {
+            const avail = getAllKnownTags().filter((tg) => !(task.tags || []).includes(tg));
+            if (avail.length === 0) return '';
+            return `<div class="insp-quick-tags"><span class="insp-quick-tags-label">快速添加已有标签</span>${avail
+              .map((tg) => `<button type="button" class="qa-tag-chip" data-insp-pick-tag="${escapeHtml(tg)}">+ #${escapeHtml(tg)}</button>`)
+              .join('')}</div>`;
+          })()}
           <form style="display:flex;gap:6px" id="insp-add-tag-form">
-            <input type="text" class="insp-input" id="insp-new-tag-input" placeholder="输入标签按回车添加…" />
-            <button type="submit" class="btn-secondary">加</button>
+            <input type="text" class="insp-input" id="insp-new-tag-input" placeholder="新建标签…" />
+            <button type="submit" class="btn-secondary">添加</button>
           </form>
         </div>
 
@@ -4478,6 +4963,7 @@ function bindEvents() {
       ui.activeListId = null;
       ui.activeTag = null;
       ui.sidebarOpen = false;
+      resetDraftDefaults();
       if (ui.view === 'notes') ui.layout = 'notes';
       else if (ui.layout === 'notes') ui.layout = 'list';
       render();
@@ -4491,6 +4977,7 @@ function bindEvents() {
       ui.activeListId = el.dataset.navList;
       ui.activeTag = null;
       ui.sidebarOpen = false;
+      resetDraftDefaults();
       if (ui.layout === 'notes') ui.layout = 'list';
       render();
     });
@@ -4569,28 +5056,139 @@ function bindEvents() {
     render();
   });
 
-  // Quick Add
+  // Quick Add (IME-safe: input only updates ui.draft.title without full re-render)
   const qaInput = document.getElementById('quick-add-input');
-  qaInput?.addEventListener('input', updateQuickParsePreview);
+  qaInput?.addEventListener('input', (e) => {
+    ui.draft.title = e.target.value;
+  });
+  const toggleQaPopover = (name) => {
+    ui.draft.openPopover = ui.draft.openPopover === name ? null : name;
+    render();
+    if (ui.draft.openPopover === 'list') document.getElementById('qa-new-list-name')?.focus();
+    if (ui.draft.openPopover === 'tags') document.getElementById('qa-new-tag-input')?.focus();
+  };
+  document.getElementById('qa-list-btn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleQaPopover('list'); });
+  document.getElementById('qa-tags-btn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleQaPopover('tags'); });
+  document.getElementById('qa-due-btn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleQaPopover('due'); });
+  document.getElementById('qa-prio-btn')?.addEventListener('click', (e) => { e.stopPropagation(); toggleQaPopover('prio'); });
+
+  document.querySelectorAll('[data-qa-popover]').forEach((pop) => {
+    pop.addEventListener('click', (e) => e.stopPropagation());
+  });
+
+  // List picker
+  document.querySelectorAll('[data-qa-pick-list]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.draft.listId = btn.dataset.qaPickList;
+      ui.draft.listTouched = true;
+      ui.draft.openPopover = null;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-qa-list-color]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.draft.newListColor = btn.dataset.qaListColor;
+      document.querySelectorAll('[data-qa-list-color]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+  const qaNewListInput = document.getElementById('qa-new-list-name');
+  qaNewListInput?.addEventListener('input', (e) => { ui.draft.newListName = e.target.value; });
+  const createDraftList = async () => {
+    const name = (ui.draft.newListName || qaNewListInput?.value || '').trim();
+    if (!name) return;
+    const color = ui.draft.newListColor || LIST_COLORS[0];
+    ui.draft.newListName = '';
+    const sc = await invoke('manage_list', { action: 'create', name, color }, true);
+    const createdId = sc?.result?.id || (ui.state?.lists || []).find((l) => l.name === name)?.id;
+    if (createdId) {
+      ui.draft.listId = createdId;
+      ui.draft.listTouched = true;
+    }
+    ui.draft.openPopover = null;
+    render();
+    showToast(`已新建并选中清单：${name}`);
+  };
+  document.getElementById('qa-create-list-btn')?.addEventListener('click', createDraftList);
+  qaNewListInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); createDraftList(); }
+  });
+
+  // Tag picker
+  document.querySelectorAll('[data-qa-toggle-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tg = btn.dataset.qaToggleTag;
+      if (ui.draft.tags.includes(tg)) ui.draft.tags = ui.draft.tags.filter((x) => x !== tg);
+      else ui.draft.tags = [...ui.draft.tags, tg];
+      render();
+    });
+  });
+  const qaNewTagInput = document.getElementById('qa-new-tag-input');
+  qaNewTagInput?.addEventListener('input', (e) => { ui.draft.newTagInput = e.target.value; });
+  const createDraftTag = () => {
+    const raw = (ui.draft.newTagInput || qaNewTagInput?.value || '').replace(/^#/, '').trim();
+    if (!raw) return;
+    if (!ui.draft.tags.includes(raw)) ui.draft.tags = [...ui.draft.tags, raw];
+    ui.draft.newTagInput = '';
+    render();
+    document.getElementById('qa-new-tag-input')?.focus();
+  };
+  document.getElementById('qa-create-tag-btn')?.addEventListener('click', createDraftTag);
+  qaNewTagInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); createDraftTag(); }
+  });
+  document.querySelectorAll('[data-qa-remove-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rm = btn.dataset.qaRemoveTag;
+      ui.draft.tags = ui.draft.tags.filter((x) => x !== rm);
+      render();
+    });
+  });
+
+  // Due picker
+  document.querySelectorAll('[data-qa-pick-due]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.draft.dueDate = btn.dataset.qaPickDue || null;
+      ui.draft.dueTouched = true;
+      ui.draft.openPopover = null;
+      render();
+    });
+  });
+  document.getElementById('qa-due-date-input')?.addEventListener('change', (e) => {
+    ui.draft.dueDate = e.target.value || null;
+    ui.draft.dueTouched = true;
+    ui.draft.openPopover = null;
+    render();
+  });
+
+  // Priority picker
+  document.querySelectorAll('[data-qa-pick-prio]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.draft.priority = Number(btn.dataset.qaPickPrio) || 4;
+      ui.draft.openPopover = null;
+      render();
+    });
+  });
+
   document.getElementById('quick-add-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const raw = qaInput?.value.trim();
-    if (!raw) return;
-    const defaults = {};
-    if (ui.activeListId) defaults.listId = ui.activeListId;
-    else if (ui.view === 'today') defaults.dueDate = getLocalDateStr();
-    else if (ui.view === 'flagged') defaults.flagged = true;
-    const parsed = parseQuickTask(raw, ui.state?.lists || []);
+    const title = (qaInput?.value ?? ui.draft.title ?? '').trim();
+    if (!title) return;
     const payload = {
-      title: raw,
-      quickParse: true,
-      ...(defaults.listId && !parsed.listId ? { listId: defaults.listId } : {}),
-      ...(defaults.dueDate && !parsed.dueDate ? { dueDate: defaults.dueDate } : {}),
-      ...(defaults.flagged ? { flagged: true } : {}),
+      title,
+      listId: getEffectiveDraftListId(),
+      tags: [...ui.draft.tags],
+      priority: ui.draft.priority || 4,
+      dueDate: getEffectiveDraftDueDate(),
+      flagged: ui.view === 'flagged',
+      quickParse: false,
     };
-    qaInput.value = '';
+    ui.draft.title = '';
+    ui.draft.tags = [];
+    ui.draft.priority = 4;
+    ui.draft.openPopover = null;
+    if (qaInput) qaInput.value = '';
     await invoke('create_task', payload);
-    showToast(`已添加：${parsed.title || raw}`);
+    showToast(`已添加：${title}`);
   });
 
   // Task row click / select
@@ -4826,6 +5424,12 @@ function bindEvents() {
     document.getElementById('insp-list-select')?.addEventListener('change', (e) => {
       invoke('update_task', { id: inspTask.id, listId: e.target.value });
     });
+    document.getElementById('insp-new-list-btn')?.addEventListener('click', () => {
+      ui.editingListId = null;
+      ui.modal = 'list';
+      render();
+      document.getElementById('list-name-input')?.focus();
+    });
     document.getElementById('insp-recurrence-select')?.addEventListener('change', (e) => {
       invoke('update_task', { id: inspTask.id, recurrence: e.target.value });
     });
@@ -4843,6 +5447,13 @@ function bindEvents() {
     });
     document.getElementById('insp-toggle-urgent')?.addEventListener('click', () => {
       invoke('update_task', { id: inspTask.id, urgent: !inspTask.urgent });
+    });
+    document.querySelectorAll('[data-insp-pick-tag]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tg = btn.dataset.inspPickTag;
+        if (!tg || (inspTask.tags || []).includes(tg)) return;
+        await invoke('update_task', { id: inspTask.id, tags: [...(inspTask.tags || []), tg] });
+      });
     });
     document.getElementById('insp-add-tag-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -5057,16 +5668,24 @@ function bindNoteCheckboxes(noteId) {
 }
 
 function setupGlobalShortcuts() {
+  document.addEventListener('click', (e) => {
+    if (ui.draft.openPopover && !e.target.closest('.qa-picker-wrap')) {
+      ui.draft.openPopover = null;
+      render();
+    }
+  });
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      ui.draft.openPopover = null;
       ui.cmdOpen = !ui.cmdOpen;
       ui.cmdQuery = '';
       ui.cmdIndex = 0;
       render();
       if (ui.cmdOpen) document.getElementById('cmd-input')?.focus();
     } else if (e.key === 'Escape') {
-      if (ui.cmdOpen) { ui.cmdOpen = false; render(); }
+      if (ui.draft.openPopover) { ui.draft.openPopover = null; render(); }
+      else if (ui.cmdOpen) { ui.cmdOpen = false; render(); }
       else if (ui.modal) { ui.modal = null; render(); }
       else if (ui.pomoOpen) { ui.pomoOpen = false; render(); }
       else if (ui.selectedTaskId && window.innerWidth < 1024) { ui.selectedTaskId = null; render(); }
@@ -5090,6 +5709,7 @@ async function bootstrap() {
       if (theme === 'dark' || theme === 'light') {
         ui.hostTheme = theme;
         applyTheme();
+        if (ui.state) render();
       }
     },
     onToolInput: (args) => {
@@ -5112,9 +5732,16 @@ async function bootstrap() {
   if (ui.transport.mode === 'mcp-app') {
     const syncSilent = async () => {
       if (document.visibilityState !== 'visible') return;
-      // Do not clobber active note text while typing
+      // Do not clobber active text inputs or open quick-add popovers while interacting
+      if (ui.draft.openPopover) return;
       const activeId = document.activeElement?.id;
-      if (activeId === 'note-content-input' || activeId === 'note-title-input') return;
+      if (
+        activeId === 'note-content-input' ||
+        activeId === 'note-title-input' ||
+        activeId === 'quick-add-input' ||
+        activeId === 'qa-new-list-name' ||
+        activeId === 'qa-new-tag-input'
+      ) return;
       try {
         const rev = ui.state?.revision ?? 0;
         const res = await ui.transport.callTool('get_workspace_state', { ifRevisionChangedFrom: rev });

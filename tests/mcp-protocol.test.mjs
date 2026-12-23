@@ -77,6 +77,11 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     assert.equal(htmlItem.mimeType, 'text/html;profile=mcp-app');
     assert.ok(htmlItem.text.startsWith('<!DOCTYPE html>'));
     assert.ok(!/(?:src|href)\s*=\s*["']https?:\/\//i.test(htmlItem.text));
+    assert.ok(htmlItem.text.includes('data-theme-source'), 'board.html should isolate host vs manual theme source');
+    assert.ok(htmlItem.text.includes('--agy-bg-primary'), 'board.html should map AGY host colors to --agy-*');
+    assert.ok(!htmlItem.text.includes('--bg-canvas: var(--color-background-primary'), 'board.html must not unconditionally bind canvas to host color var');
+    assert.ok(htmlItem.text.includes('qa-list-btn'), 'board.html should include button-based list picker');
+    assert.ok(htmlItem.text.includes('qa-tags-btn'), 'board.html should include button-based tag picker');
 
     // tools/call create_task returns both plain text content and structuredContent
     const createRes = await srv.call('tools/call', {
