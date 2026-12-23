@@ -55,7 +55,7 @@ const VIEW_META = {
 const ui = {
   transport: null,
   state: null,
-  view: 'today',
+  view: 'all',
   layout: 'list', // 'list' | 'kanban' | 'matrix' | 'notes'
   activeListId: null,
   activeTag: null,
@@ -1912,7 +1912,7 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       ui.layout = btn.dataset.layout;
       if (ui.layout === 'notes') ui.view = 'notes';
-      else if (ui.view === 'notes') ui.view = 'today';
+      else if (ui.view === 'notes') ui.view = ui.state?.settings?.defaultView || 'all';
       render();
     });
   });
@@ -2802,6 +2802,7 @@ function setupGlobalShortcuts() {
 
 async function bootstrap() {
   setupGlobalShortcuts();
+  let hasExplicitInitialView = false;
 
   ui.transport = await createTransport({
     onStatePush: (sc) => {
@@ -2812,7 +2813,10 @@ async function bootstrap() {
         if (ui.state && (ui.draft.openPopover || isEditingTextInput() || ui.pendingTaskDesc || ui.noteSaveTimer)) {
           return;
         }
-        if (sc.initialView && !ui.state) ui.view = sc.initialView;
+        if (sc.initialView && !ui.state) {
+          ui.view = sc.initialView;
+          hasExplicitInitialView = true;
+        }
         if (sc.initialLayout && !ui.state) ui.layout = sc.initialLayout;
         applyStateSnapshot(sc);
         render();
@@ -2826,7 +2830,10 @@ async function bootstrap() {
       }
     },
     onToolInput: (args) => {
-      if (args?.view) ui.view = args.view;
+      if (args?.view) {
+        ui.view = args.view;
+        hasExplicitInitialView = true;
+      }
       if (args?.layout) ui.layout = args.layout;
       if (args?.listId) ui.activeListId = args.listId;
     },
@@ -2836,8 +2843,8 @@ async function bootstrap() {
   const sc = await invoke('get_workspace_state', {}, true);
   if (!ui.state && sc?.lists) applyStateSnapshot(sc);
   ui.pomoSecondsLeft = getPomoDuration(ui.pomoMode);
-  if (ui.state?.settings?.defaultView && !ui.activeListId) {
-    ui.view = ui.state.settings.defaultView;
+  if (!hasExplicitInitialView && !ui.activeListId) {
+    ui.view = ui.state?.settings?.defaultView || 'all';
   }
   render();
 

@@ -252,7 +252,7 @@ export async function startStandaloneServer(options = {}) {
 
     if (req.method === 'GET' && pathname === '/manifest.json') {
       const manifest = {
-        name: 'ClearNote 待办记事本',
+        name: 'ClearNote',
         short_name: 'ClearNote',
         description: '双模式 TODOList 与 Markdown 记事本（支持 AGY 看板插件与独立桌面应用）',
         start_url: '/',

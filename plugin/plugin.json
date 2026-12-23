@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "clearnote-todo",
-  "displayName": "ClearNote 待办记事本",
+  "displayName": "ClearNote",
   "version": "1.0.0",
   "description": "集成清单、看板、四象限、Markdown 记事本与番茄钟的双模式待办看板，与独立桌面应用实时共享同一份本地数据。",
   "logo": "assets/logo.svg",

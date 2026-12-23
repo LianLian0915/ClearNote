@@ -19,7 +19,7 @@ async function createWindow() {
     height: 820,
     minWidth: 380,
     minHeight: 560,
-    title: 'ClearNote 待办记事本',
+    title: 'ClearNote',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

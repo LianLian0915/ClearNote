@@ -276,7 +276,7 @@ function buildDefaultSeed(nowDate = new Date()) {
     ],
     settings: {
       theme: 'system',
-      defaultView: 'today',
+      defaultView: 'all',
       pomodoroMinutes: 25,
       shortBreakMinutes: 5,
       longBreakMinutes: 15,
@@ -387,7 +387,7 @@ function normalizeState(raw) {
   const rawSettings = data.settings && typeof data.settings === 'object' ? data.settings : {};
   const settings = {
     theme: VALID_THEMES.has(rawSettings.theme) ? rawSettings.theme : 'system',
-    defaultView: VALID_VIEWS.has(rawSettings.defaultView) ? rawSettings.defaultView : 'today',
+    defaultView: VALID_VIEWS.has(rawSettings.defaultView) ? rawSettings.defaultView : 'all',
     pomodoroMinutes: Math.min(120, Math.max(1, Number(rawSettings.pomodoroMinutes) || 25)),
     shortBreakMinutes: Math.min(60, Math.max(1, Number(rawSettings.shortBreakMinutes) || 5)),
     longBreakMinutes: Math.min(60, Math.max(1, Number(rawSettings.longBreakMinutes) || 15)),
@@ -1358,7 +1358,7 @@ export class ClearNoteStore {
   }
 }
 
-export function formatBoardSummaryText(state, view = 'today') {
+export function formatBoardSummaryText(state, view = 'all') {
   const todayStr = getLocalDateStr();
   const activeTasks = (state.tasks || []).filter((t) => !t.deletedAt);
   const activeNotes = (state.notes || []).filter((n) => !n.deletedAt);

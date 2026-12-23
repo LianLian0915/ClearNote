@@ -1,19 +1,22 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 node "$Root\scripts\build.mjs"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node "$Root\scripts\validate-plugin.mjs"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $AgyCmd = Get-Command agy -ErrorAction SilentlyContinue
 if ($AgyCmd) {
     Write-Host "Installing ClearNote via agy plugin install..."
     agy plugin validate --strict "$Root\plugin"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     agy plugin install "$Root\plugin"
-    Write-Host "ClearNote 已成功安装到 Antigravity！"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "ClearNote installed successfully into Antigravity."
 } else {
     $Dest = Join-Path $HOME ".gemini\config\plugins\clearnote-todo"
-    Write-Host "未检测到 agy CLI，正在手动复制到 $Dest ..."
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dest) | Out-Null
-    if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
-    Copy-Item -Recurse -Path "$Root\plugin" -Destination $Dest
-    Write-Host "已安装到 $Dest，重启或刷新 Antigravity 后即可在 Plugins > Installed 中查看。"
+    Write-Host "agy CLI not found; copying plugin files to $Dest ..."
+    New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+    Copy-Item -Recurse -Force -Path "$Root\plugin\*" -Destination $Dest
+    Write-Host "Installed to $Dest. Restart or refresh Antigravity to load the updated plugin."
 }

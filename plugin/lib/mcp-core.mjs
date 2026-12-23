@@ -23,7 +23,7 @@ export const TOOL_DEFINITIONS = [
         view: {
           type: 'string',
           enum: ['inbox', 'today', 'upcoming', 'flagged', 'all', 'notes', 'completed', 'trash'],
-          description: '可选初始智能视图，默认 today',
+          description: '可选初始智能视图，默认 all',
         },
         layout: {
           type: 'string',
@@ -42,8 +42,8 @@ export const TOOL_DEFINITIONS = [
       },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: 'ClearNote 待办看板' },
-          { type: 'global', title: 'ClearNote 待办记事本' },
+          { type: 'aux_pane', title: 'ClearNote' },
+          { type: 'global', title: 'ClearNote' },
         ],
       },
     },
@@ -409,7 +409,7 @@ export function createToolExecutor(store) {
       switch (name) {
         case 'open_todo_board': {
           const state = store.getState();
-          const view = args?.view || state.settings?.defaultView || 'today';
+          const view = args?.view || state.settings?.defaultView || 'all';
           const summary = formatBoardSummaryText(state, view);
           return textResult(summary, {
             ...state,
@@ -446,7 +446,7 @@ export function createToolExecutor(store) {
             });
           }
           const state = store.getState();
-          return textResult(formatBoardSummaryText(state, state.settings?.defaultView || 'today'), state);
+          return textResult(formatBoardSummaryText(state, state.settings?.defaultView || 'all'), state);
         }
         case 'list_tasks': {
           const tasks = store.listTasks(args || {});

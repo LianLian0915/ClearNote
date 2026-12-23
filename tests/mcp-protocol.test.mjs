@@ -61,8 +61,10 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     const openBoard = tools.find((t) => t.name === 'open_todo_board');
     assert.ok(openBoard);
     assert.equal(openBoard._meta.ui.resourceUri, 'ui://clearnote-todo/board.html');
-    const entryTypes = openBoard._meta['com.google.antigravity/ui'].entrypoints.map((e) => e.type);
+    const entrypoints = openBoard._meta['com.google.antigravity/ui'].entrypoints;
+    const entryTypes = entrypoints.map((e) => e.type);
     assert.deepEqual(entryTypes, ['aux_pane', 'global']);
+    assert.deepEqual(entrypoints.map((e) => e.title), ['ClearNote', 'ClearNote']);
 
     const brief = tools.find((t) => t.name === 'today_brief');
     assert.equal(brief._meta.ui.resourceUri, 'ui://clearnote-todo/quick-card.html');
@@ -87,6 +89,10 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     assert.ok(htmlItem.text.includes('btn-export-bundle'), 'board.html should include migration bundle export button');
     assert.ok(tools.some((t) => t.name === 'export_backup'), 'export_backup MCP tool exposed');
     assert.ok(tools.some((t) => t.name === 'import_backup'), 'import_backup MCP tool exposed');
+
+    // open_todo_board defaults to all tasks view
+    const openCall = await srv.call('tools/call', { name: 'open_todo_board', arguments: {} });
+    assert.equal(openCall.result.structuredContent.initialView, 'all');
 
     // tools/call create_task returns both plain text content and structuredContent
     const createRes = await srv.call('tools/call', {

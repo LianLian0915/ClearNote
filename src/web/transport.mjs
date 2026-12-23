@@ -198,7 +198,7 @@ function buildOfflineSeed() {
     ],
     settings: {
       theme: 'system',
-      defaultView: 'today',
+      defaultView: 'all',
       pomodoroMinutes: 25,
       shortBreakMinutes: 5,
       longBreakMinutes: 15,
