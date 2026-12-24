@@ -181,3 +181,137 @@ test('ClearNoteStore migration bundle enforces SHA-256 checksum, supports merge 
     dstEnv.cleanup();
   }
 });
+
+test('ClearNoteStore losslessly migrates legacy notes (object without todos/summary and plain strings) and persists structured updates without touching content', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clearnote-migrate-test-'));
+  try {
+    const dataFile = path.join(dir, 'data.json');
+    const legacy = {
+      version: 1,
+      revision: 3,
+      lists: [{ id: 'work', name: '工作', color: '#2F6FED', icon: 'briefcase', order: 0 }],
+      tasks: [],
+      notes: [
+        {
+          id: 'note_old_obj',
+          title: '旧版对象笔记',
+          content: '明天记得联系客户核对报价 8800元',
+          tags: ['客户'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+        '# 旧版纯文本笔记\n保留全部原文内容',
+      ],
+      pomodoroLog: [],
+      settings: { theme: 'light', defaultView: 'all', pomodoroMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15 },
+    };
+    fs.writeFileSync(dataFile, JSON.stringify(legacy, null, 2), 'utf8');
+
+    const store = new ClearNoteStore({ dataDir: dir, isolated: true });
+    const migrated = store.getState();
+    assert.equal(migrated.notes.length, 2);
+
+    const oldObj = migrated.notes.find((n) => n.id === 'note_old_obj');
+    assert.ok(oldObj);
+    assert.equal(oldObj.content, '明天记得联系客户核对报价 8800元');
+    assert.deepEqual(oldObj.todos, []);
+    assert.equal(oldObj.summary, '');
+    assert.deepEqual(oldObj.tags, ['客户']);
+
+    const plainNote = migrated.notes.find((n) => n.id !== 'note_old_obj');
+    assert.ok(plainNote);
+    assert.equal(plainNote.title, '旧版纯文本笔记');
+    assert.equal(plainNote.content, '# 旧版纯文本笔记\n保留全部原文内容');
+    assert.deepEqual(plainNote.todos, []);
+    assert.equal(plainNote.summary, '');
+    assert.deepEqual(plainNote.tags, []);
+
+    // Persisted automatically back to disk
+    const onDisk = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.ok(onDisk.notes.every((n) => typeof n === 'object' && Array.isArray(n.todos) && typeof n.summary === 'string'));
+
+    // Updating summary & todos must NOT overwrite original content
+    const updated = store.updateNote(oldObj.id, {
+      summary: '核对客户报价 8800元。',
+      todos: [{ id: 'td_1', text: '联系客户核对报价', done: true }],
+    });
+    assert.equal(updated.content, '明天记得联系客户核对报价 8800元');
+    assert.equal(updated.summary, '核对客户报价 8800元。');
+    assert.deepEqual(updated.todos, [{ id: 'td_1', text: '联系客户核对报价', done: true }]);
+
+    // Search matches summary and todos text
+    assert.equal(store.listNotes({ query: '核对客户报价' }).length, 1);
+
+    // Reload from fresh store instance verifies persistence
+    const reloaded = new ClearNoteStore({ dataDir: dir, isolated: true });
+    const reloadedNote = reloaded.getState().notes.find((n) => n.id === 'note_old_obj');
+    assert.equal(reloadedNote.summary, '核对客户报价 8800元。');
+    assert.equal(reloadedNote.todos[0].done, true);
+    assert.equal(reloadedNote.content, '明天记得联系客户核对报价 8800元');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ClearNoteStore export JSON updates lastBackupAt, full clear + restore preserves all fields, merge deduplicates by id, and invalid JSON never corrupts data', () => {
+  const { store, cleanup } = makeTempStore();
+  try {
+    assert.equal(store.getState().settings.lastBackupAt, null);
+    const created = store.createNote({
+      title: '完整备份测试',
+      content: '核心正文内容',
+      tags: ['测试', '备份'],
+      summary: '验证导出恢复无损。',
+      todos: [
+        { id: 'todo_a', text: '未完成项', done: false },
+        { id: 'todo_b', text: '已完成项', done: true },
+      ],
+    });
+
+    // Export Markdown includes structured fields
+    const allMd = store.exportAllNotesMarkdown();
+    assert.ok(allMd.includes('# 完整备份测试'));
+    assert.ok(allMd.includes('#测试 #备份'));
+    assert.ok(allMd.includes('> **摘要**：验证导出恢复无损。'));
+    assert.ok(allMd.includes('- [ ] 未完成项'));
+    assert.ok(allMd.includes('- [x] 已完成项'));
+
+    // Export JSON records lastBackupAt
+    const backup = store.exportData();
+    const lastBackupAt = store.getState().settings.lastBackupAt;
+    assert.ok(typeof lastBackupAt === 'string' && lastBackupAt.length > 0);
+    assert.equal(backup.data.settings.lastBackupAt, lastBackupAt);
+
+    // Clear all notes & tasks
+    for (const n of store.getState().notes) store.deleteNote(n.id, true);
+    for (const t of store.getState().tasks) store.deleteTask(t.id, true);
+    assert.equal(store.getState().notes.length, 0);
+
+    // Restore from JSON backup
+    const restoreRes = store.importData(backup, 'merge');
+    assert.ok(restoreRes.addedNotes >= 1);
+    const restored = store.getState().notes.find((n) => n.id === created.id);
+    assert.ok(restored);
+    assert.equal(restored.title, '完整备份测试');
+    assert.equal(restored.content, '核心正文内容');
+    assert.deepEqual(restored.tags, ['测试', '备份']);
+    assert.equal(restored.summary, '验证导出恢复无损。');
+    assert.deepEqual(restored.todos, [
+      { id: 'todo_a', text: '未完成项', done: false },
+      { id: 'todo_b', text: '已完成项', done: true },
+    ]);
+
+    // Re-importing same backup in merge mode deduplicates strictly by id
+    const beforeCount = store.getState().notes.length;
+    const dupRes = store.importData(backup, 'merge');
+    assert.equal(dupRes.addedNotes, 0);
+    assert.equal(store.getState().notes.length, beforeCount);
+
+    // Invalid/corrupted payloads throw cleanly and never overwrite existing data
+    assert.throws(() => store.importData([], 'merge'), /JSON 对象/);
+    assert.throws(() => store.importData({ notes: 'invalid' }, 'replace'), /必须是数组/);
+    assert.equal(store.getState().notes.length, beforeCount);
+  } finally {
+    cleanup();
+  }
+});

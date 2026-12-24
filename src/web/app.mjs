@@ -7,6 +7,26 @@ import {
   getNextWeekdayDateStr,
   parseQuickTask,
 } from '../shared/quick-parse.mjs';
+import {
+  createNoteTodoId,
+  organizeNoteWithAdapter,
+  mergeOrganizedTodos,
+  suggestNoteTags,
+} from '../shared/note-organizer.mjs';
+import {
+  searchAndRankNotes,
+  searchNotesWithSemanticOption,
+  hasSemanticSearchAdapter,
+  highlightSearchText,
+} from '../shared/note-search.mjs';
+import {
+  formatNoteToMarkdown,
+  formatAllNotesToMarkdown,
+  sanitizeExportFilename,
+  validateImportBackupPayload,
+  evaluateBackupReminder,
+  formatBackupDateTime,
+} from '../shared/note-export.mjs';
 import { escapeHtml, renderMarkdown, toggleMarkdownChecklistLine } from './markdown.mjs';
 import { createTransport } from './transport.mjs';
 
@@ -37,6 +57,7 @@ const ICONS = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
   restore: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
+  sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z"/><path d="M5 3v4M3 5h4M19 17v4M17 19h4"/></svg>',
 };
 
 const LIST_COLORS = ['#2F6FED', '#16A34A', '#D97706', '#D95338', '#0D9488', '#DB2777', '#64748B'];
@@ -65,7 +86,18 @@ const ui = {
   selectedTaskId: null,
   selectedNoteId: null,
   noteSearch: '',
+  noteFilterTag: null,
+  noteOnlyUnfinishedTodos: false,
+  noteSemanticSearch: false,
+  noteSemanticScores: null,
+  noteSearchTimer: null,
+  noteSearchComposing: false,
+  noteTagSuggestions: {},
+  dismissedAutoTags: {},
   noteEditorMode: 'split', // 'edit' | 'split' | 'preview'
+  noteStructuredCollapsed: false,
+  noteTodoComposerOpen: false,
+  organizePreview: null,
   mobileNoteEditing: false,
   mobileKanbanStatus: 'todo',
   sidebarOpen: false,
@@ -108,7 +140,10 @@ const ui = {
   },
   migrationImportMode: 'merge',
   pendingImport: null,
+  importError: '',
   lastExportResult: null,
+  lastMdExportResult: null,
+  backupReminderDismissed: false,
   showPasteImport: false,
   pasteImportText: '',
   importPathValue: '',
@@ -295,26 +330,135 @@ function getFilteredTasks() {
   return items;
 }
 
-function getFilteredNotes() {
+function getAllNoteKnownTags() {
+  const counts = new Map();
+  for (const n of ui.state?.notes || []) {
+    if (n.deletedAt) continue;
+    for (const tg of n.tags || []) {
+      const clean = String(tg || '').replace(/^#/, '').trim();
+      if (clean) counts.set(clean, (counts.get(clean) || 0) + 2);
+    }
+  }
+  for (const t of ui.state?.tasks || []) {
+    if (t.deletedAt) continue;
+    for (const tg of t.tags || []) {
+      const clean = String(tg || '').replace(/^#/, '').trim();
+      if (clean) counts.set(clean, (counts.get(clean) || 0) + 1);
+    }
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+    .map(([tg]) => tg);
+}
+
+function getNoteTagFilterStats() {
+  const counts = new Map();
+  let total = 0;
+  let unfinishedCount = 0;
+  for (const n of ui.state?.notes || []) {
+    if (n.deletedAt) continue;
+    if (ui.activeTag && !(n.tags || []).includes(ui.activeTag)) continue;
+    total += 1;
+    if (Array.isArray(n.todos) && n.todos.some((td) => !td.done)) {
+      unfinishedCount += 1;
+    }
+    const seen = new Set();
+    for (const tg of n.tags || []) {
+      const clean = String(tg || '').replace(/^#/, '').trim();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      counts.set(clean, (counts.get(clean) || 0) + 1);
+    }
+  }
+  const tags = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+  return { total, unfinishedCount, tags };
+}
+
+function refreshNoteTagSuggestions(note) {
+  if (!note || !note.id) return [];
+  const dismissed = ui.dismissedAutoTags[note.id] || new Set();
+  const suggestions = suggestNoteTags({
+    title: note.title || '',
+    content: note.content || '',
+    todos: note.todos || [],
+    existingTags: note.tags || [],
+    knownTags: getAllNoteKnownTags(),
+    maxTags: 3,
+  }).filter((tg) => !dismissed.has(tg.toLowerCase()));
+  ui.noteTagSuggestions[note.id] = suggestions;
+  return suggestions;
+}
+
+function renderTagSuggestionsHtml(suggestions) {
+  if (!Array.isArray(suggestions) || suggestions.length === 0) return '';
+  return `<span class="note-tag-suggest-label">推荐</span>` + suggestions
+    .map((tg) => `<button type="button" class="note-tag-suggest" data-note-tag-accept="${escapeHtml(tg)}" title="点击添加标签">+ #${escapeHtml(tg)}</button>`)
+    .join('');
+}
+
+function getFilteredNoteResults() {
   const notes = ui.state?.notes || [];
   let items = notes.filter((n) => (ui.view === 'trash' ? Boolean(n.deletedAt) : !n.deletedAt));
   if (ui.activeTag && ui.view !== 'trash') {
     items = items.filter((n) => (n.tags || []).includes(ui.activeTag));
   }
-  if (ui.noteSearch.trim()) {
-    const q = ui.noteSearch.trim().toLowerCase();
-    items = items.filter(
-      (n) =>
-        (n.title || '').toLowerCase().includes(q) ||
-        (n.content || '').toLowerCase().includes(q) ||
-        (n.tags || []).some((tg) => tg.toLowerCase().includes(q))
-    );
+  if (ui.view !== 'trash' && ui.noteFilterTag) {
+    items = items.filter((n) => (n.tags || []).includes(ui.noteFilterTag));
   }
-  items.sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return (b.updatedAt || '').localeCompare(a.updatedAt || '');
-  });
-  return items;
+  if (ui.view !== 'trash' && ui.noteOnlyUnfinishedTodos) {
+    items = items.filter((n) => Array.isArray(n.todos) && n.todos.some((td) => !td.done));
+  }
+  const semanticScores = ui.noteSemanticSearch && hasSemanticSearchAdapter() ? ui.noteSemanticScores : null;
+  return searchAndRankNotes(items, ui.noteSearch, { semanticScores });
+}
+
+function getFilteredNotes() {
+  return getFilteredNoteResults().items.map((r) => r.note);
+}
+
+function renderNoteCardsHtml(results, activeId) {
+  if (!Array.isArray(results) || results.length === 0) {
+    if (ui.noteSearch.trim() || ui.noteFilterTag || ui.noteOnlyUnfinishedTodos) {
+      return `<div class="empty-state" style="padding:28px 12px"><p>未找到匹配的笔记</p><p style="margin-top:4px;font-size:11.5px">可尝试清空搜索或切换筛选条件</p></div>`;
+    }
+    return `<div class="empty-state" style="padding:28px 10px"><p>暂无笔记，点击右上角 + 新建</p></div>`;
+  }
+  return results
+    .map(({ note: n, matchedTerms, snippet }) => {
+      const dateShort = (n.updatedAt || '').slice(5, 10);
+      const todosArr = Array.isArray(n.todos) ? n.todos : [];
+      const todosDone = todosArr.filter((td) => td.done).length;
+      const todoBadge = todosArr.length > 0
+        ? `<span class="note-card-todos${todosDone === todosArr.length ? ' done' : ''}">✓ ${todosDone}/${todosArr.length}</span>`
+        : '';
+      const tagsHtml = (n.tags || []).slice(0, 2)
+        .map((tg) => `<span class="note-card-tag">${highlightSearchText(`#${tg}`, matchedTerms)}</span>`)
+        .join('');
+      const metaLeft = tagsHtml || escapeHtml(n.folder || '笔记');
+      return `
+        <button type="button" class="note-card${activeId === n.id ? ' active' : ''}" data-color="${escapeHtml(n.color || 'default')}" data-select-note="${escapeHtml(n.id)}">
+          <div class="note-card-title">
+            ${n.pinned ? `<span style="color:var(--accent)">${ICONS.pin}</span>` : ''}
+            <span>${highlightSearchText(n.title || '无标题笔记', matchedTerms)}</span>
+          </div>
+          <div class="note-card-excerpt">${highlightSearchText(snippet || '空白笔记…', matchedTerms)}</div>
+          <div class="note-card-meta">
+            <span class="note-card-meta-left">${metaLeft}${todoBadge}</span>
+            <span>${escapeHtml(dateShort)}</span>
+          </div>
+        </button>`;
+    })
+    .join('');
+}
+
+function updateNotesListDomOnly() {
+  const scrollEl = document.getElementById('notes-list-scroll');
+  if (!scrollEl) return;
+  const searchRes = getFilteredNoteResults();
+  scrollEl.innerHTML = renderNoteCardsHtml(searchRes.items, ui.selectedNoteId);
+  const clearBtn = document.getElementById('notes-search-clear-btn');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !ui.noteSearch);
 }
 
 function getPomoDuration(mode) {
@@ -934,12 +1078,19 @@ function renderMatrixView() {
 }
 
 function renderNotesView() {
-  const notes = getFilteredNotes();
+  const searchRes = getFilteredNoteResults();
+  const notes = searchRes.items.map((r) => r.note);
+  const filterStats = getNoteTagFilterStats();
+  const semanticReady = hasSemanticSearchAdapter();
   let active = notes.find((n) => n.id === ui.selectedNoteId);
+  if (!active && ui.selectedNoteId && ui.view !== 'trash') {
+    active = (ui.state?.notes || []).find((n) => n.id === ui.selectedNoteId && !n.deletedAt) || null;
+  }
   if (!active && notes.length > 0 && !ui.mobileNoteEditing) {
     active = notes[0];
     ui.selectedNoteId = active.id;
   }
+  const activeSuggestions = active ? refreshNoteTagSuggestions(active) : [];
 
   const noteColors = ['default', 'sand', 'sage', 'sky', 'rose'];
 
@@ -947,32 +1098,25 @@ function renderNotesView() {
     <div class="notes-layout${ui.mobileNoteEditing ? ' mobile-editing' : ''}">
       <div class="notes-list-pane">
         <div class="notes-list-top">
-          <input class="notes-search" id="notes-search-input" type="search" value="${escapeHtml(ui.noteSearch)}" placeholder="搜索笔记…" />
-          <button class="btn-primary" id="new-note-btn" style="width:30px;min-width:30px;height:30px;padding:0;flex-shrink:0" title="新建笔记" aria-label="新建笔记">${ICONS.plus}</button>
+          <div class="notes-search-wrap">
+            <input class="notes-search" id="notes-search-input" type="text" value="${escapeHtml(ui.noteSearch)}" placeholder="搜索标题/正文/摘要/标签/待办…" autocomplete="off" />
+            <button type="button" class="notes-search-clear${ui.noteSearch ? '' : ' hidden'}" id="notes-search-clear-btn" title="清空搜索" aria-label="清空搜索">${ICONS.x}</button>
+          </div>
+          <button type="button" class="notes-semantic-btn${ui.noteSemanticSearch && semanticReady ? ' active' : ''}" id="notes-semantic-toggle" title="${semanticReady ? '切换 AI 语义重排' : '未接入 AI 语义接口，当前使用本地加权排序'}">语义</button>
+          <button type="button" class="btn-primary" id="new-note-btn" style="width:30px;min-width:30px;height:30px;padding:0;flex-shrink:0" title="新建笔记" aria-label="新建笔记">${ICONS.plus}</button>
         </div>
-        <div class="notes-list-scroll">
-          ${
-            notes.length === 0
-              ? `<div class="empty-state" style="padding:28px 10px"><p>暂无笔记，点击右上角 + 新建</p></div>`
-              : notes
-                  .map((n) => {
-                    const excerpt = (n.content || '').replace(/[#*`>-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 72);
-                    const dateShort = (n.updatedAt || '').slice(5, 10);
-                    return `
-                      <button class="note-card${active?.id === n.id ? ' active' : ''}" data-color="${escapeHtml(n.color || 'default')}" data-select-note="${escapeHtml(n.id)}">
-                        <div class="note-card-title">
-                          ${n.pinned ? `<span style="color:var(--accent)">${ICONS.pin}</span>` : ''}
-                          <span>${escapeHtml(n.title || '无标题笔记')}</span>
-                        </div>
-                        <div class="note-card-excerpt">${escapeHtml(excerpt || '空白笔记…')}</div>
-                        <div class="note-card-meta">
-                          <span>${escapeHtml(n.folder || (n.tags?.[0] ? `#${n.tags[0]}` : '笔记'))}</span>
-                          <span>${escapeHtml(dateShort)}</span>
-                        </div>
-                      </button>`;
-                  })
-                  .join('')
-          }
+        <div class="notes-filter-bar" id="notes-filter-bar">
+          <button type="button" class="notes-filter-pill${!ui.noteFilterTag && !ui.noteOnlyUnfinishedTodos ? ' active' : ''}" data-note-filter-all>全部 <span class="nf-count">${filterStats.total}</span></button>
+          <button type="button" class="notes-filter-pill${ui.noteOnlyUnfinishedTodos ? ' active' : ''}" data-note-filter-unfinished>有未完成待办 <span class="nf-count">${filterStats.unfinishedCount}</span></button>
+          ${filterStats.tags
+            .map(
+              ([tg, cnt]) =>
+                `<button type="button" class="notes-filter-pill${ui.noteFilterTag === tg ? ' active' : ''}" data-note-filter-tag="${escapeHtml(tg)}">#${escapeHtml(tg)} <span class="nf-count">${cnt}</span></button>`
+            )
+            .join('')}
+        </div>
+        <div class="notes-list-scroll" id="notes-list-scroll">
+          ${renderNoteCardsHtml(searchRes.items, active?.id || ui.selectedNoteId)}
         </div>
       </div>
 
@@ -993,8 +1137,10 @@ function renderNotesView() {
             </div>
             <div class="note-head-right">
               <button class="icon-btn${active.pinned ? ' active' : ''}" id="note-pin-btn" title="${active.pinned ? '取消置顶' : '置顶笔记'}">${ICONS.pin}</button>
+              <button class="btn-secondary note-organize-btn" id="note-organize-btn" title="智能提取摘要、待办与关键日期/金额（不修改原文）">${ICONS.sparkles}一键整理</button>
               <button class="btn-secondary" id="note-to-task-btn" title="转为待办任务">转为待办</button>
-              <button class="btn-secondary hide-xs" id="note-copy-md-btn">复制 MD</button>
+              <button class="btn-secondary hide-xs" id="note-copy-md-btn" title="复制结构化 Markdown（含标签/摘要/待办）">复制 MD</button>
+              <button class="btn-secondary hide-xs" id="note-export-md-btn" title="导出当前笔记为 .md 文件">导出 MD</button>
               ${ui.transport?.canMessageAgent ? `<button class="btn-secondary" id="note-send-agent-btn">${ICONS.send}发给 Agent</button>` : ''}
               <button class="icon-btn" id="note-delete-btn" title="移入回收站">${ICONS.trash}</button>
             </div>
@@ -1009,8 +1155,68 @@ function renderNotesView() {
                 )
                 .join('')}
             </div>
-            <input type="text" id="note-tags-input" value="${escapeHtml((active.tags || []).join(', '))}" placeholder="标签，逗号分隔" style="border:none;background:transparent;font-size:12px;min-width:140px;flex:1" />
+            <div class="note-tag-bar">
+              ${(active.tags || [])
+                .map(
+                  (tg) =>
+                    `<span class="note-tag-pill">#${escapeHtml(tg)}<button type="button" class="note-tag-remove" data-note-tag-remove="${escapeHtml(tg)}" title="移除标签" aria-label="移除标签 ${escapeHtml(tg)}">×</button></span>`
+                )
+                .join('')}
+              <input type="text" id="note-tag-add-input" class="note-tag-add-input" placeholder="+ 标签…" />
+            </div>
+            ${
+              !active.summary && !(active.todos && active.todos.length > 0) && !ui.noteTodoComposerOpen
+                ? `<button type="button" class="note-mini-link" id="note-open-todos-btn">+ 笔记待办</button>`
+                : ''
+            }
+            <div class="note-tag-suggestions${activeSuggestions.length ? '' : ' empty'}" id="note-tag-suggestions">${renderTagSuggestionsHtml(activeSuggestions)}</div>
           </div>
+          ${(() => {
+            const noteTodos = Array.isArray(active.todos) ? active.todos : [];
+            const noteSummary = (active.summary || '').trim();
+            const showPanel = Boolean(noteSummary || noteTodos.length > 0 || ui.noteTodoComposerOpen);
+            if (!showPanel) return '';
+            const doneCount = noteTodos.filter((td) => td.done).length;
+            return `
+              <div class="note-structured-panel${ui.noteStructuredCollapsed ? ' collapsed' : ''}" id="note-structured-panel">
+                <div class="note-structured-head">
+                  <button type="button" class="note-structured-toggle" id="note-structured-toggle-btn">
+                    <span class="note-structured-caret">${ui.noteStructuredCollapsed ? '▸' : '▾'}</span>
+                    <span>摘要与待办</span>
+                    ${noteTodos.length > 0 ? `<span class="note-card-todos${doneCount === noteTodos.length ? ' done' : ''}">✓ ${doneCount}/${noteTodos.length}</span>` : ''}
+                  </button>
+                  <button type="button" class="note-mini-link" id="note-panel-reorg-btn">${ICONS.sparkles}重新整理</button>
+                </div>
+                ${ui.noteStructuredCollapsed ? '' : `
+                  <div class="note-structured-body">
+                    ${noteSummary ? `
+                      <div class="note-summary-row">
+                        <span class="note-summary-label">摘要</span>
+                        <input type="text" id="note-summary-input" class="note-summary-input" value="${escapeHtml(noteSummary)}" placeholder="一句话摘要…" />
+                        <button type="button" class="icon-btn note-row-action" id="note-clear-summary-btn" title="清除摘要">${ICONS.x}</button>
+                      </div>
+                    ` : ''}
+                    ${noteTodos.length > 0 ? `
+                      <div class="note-todos-list">
+                        ${noteTodos.map((td) => `
+                          <div class="note-todo-row${td.done ? ' done' : ''}">
+                            <label class="note-todo-label">
+                              <input type="checkbox" class="md-checkbox" data-note-todo-toggle="${escapeHtml(td.id)}"${td.done ? ' checked' : ''} />
+                              <span>${escapeHtml(td.text)}</span>
+                            </label>
+                            <button type="button" class="icon-btn note-row-action" data-note-todo-delete="${escapeHtml(td.id)}" title="删除待办">${ICONS.x}</button>
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                    <form class="note-todo-add-form" id="note-todo-add-form">
+                      <input type="text" id="note-todo-new-input" class="note-todo-new-input" placeholder="+ 新增笔记待办，回车保存…" />
+                      <button type="submit" class="btn-secondary note-todo-add-btn">添加</button>
+                    </form>
+                  </div>
+                `}
+              </div>`;
+          })()}
           ${
             ui.noteEditorMode !== 'preview'
               ? `<div class="md-toolbar">
@@ -1262,6 +1468,8 @@ function getCommandItems() {
     { group: '快捷操作', label: ui.pomoRunning ? '暂停番茄钟' : '启动番茄钟', kbd: 'P', run: () => { ui.pomoOpen = true; startOrPausePomo(); } },
     { group: '快捷操作', label: '切换亮色 / 暗色主题', kbd: 'T', run: async () => { await toggleTheme(); } },
     { group: '快捷操作', label: '导出今日待办 Markdown', kbd: 'E', run: async () => { await exportTodayMd(); } },
+    { group: '快捷操作', label: '导出全部笔记 Markdown', kbd: 'M', run: async () => { await exportAllNotesMd(); } },
+    { group: '快捷操作', label: '导出数据与本地备份设置', kbd: 'B', run: () => { ui.modal = 'settings'; } },
   ];
   for (const a of actions) {
     if (!q || a.label.toLowerCase().includes(q)) items.push(a);
@@ -1364,14 +1572,17 @@ function renderModal() {
   if (ui.modal === 'settings') {
     const s = ui.state?.settings || {};
     const exp = ui.lastExportResult;
+    const mdExp = ui.lastMdExportResult;
     const pend = ui.pendingImport;
     const modeLabel = ui.migrationImportMode === 'replace' ? '覆盖' : '合并';
     const canPathIo = ui.transport?.mode === 'mcp-app' || ui.transport?.mode === 'standalone';
+    const reminder = evaluateBackupReminder(ui.state);
+    const lastBackupLabel = reminder.lastBackupAt ? formatBackupDateTime(reminder.lastBackupAt) : '尚未备份';
     return `
       <div class="backdrop" id="modal-backdrop">
-        <div class="modal" style="max-width:520px">
+        <div class="modal" style="max-width:540px">
           <div class="modal-head">
-            <span>设置与跨电脑迁移</span>
+            <span>设置与数据备份</span>
             <button type="button" class="icon-btn" id="modal-close-btn">${ICONS.x}</button>
           </div>
           <div class="modal-body">
@@ -1398,19 +1609,31 @@ function renderModal() {
               </div>
             </div>
             <div class="insp-field">
-              <span class="insp-label">跨电脑整包导出与导入</span>
+              <span class="insp-label">导出数据与导入恢复</span>
               <div class="migration-box">
+                <div class="backup-status-bar" id="backup-status-bar">
+                  <span>上次 JSON 备份：<strong>${escapeHtml(lastBackupLabel)}</strong></span>
+                  <span class="backup-status-badge${reminder.shouldRemind ? ' warn' : ' ok'}">${reminder.shouldRemind ? `超过 7 天未备份（${reminder.modifiedNotesCount} 篇有更新）` : (reminder.lastBackupAt ? '备份状态良好' : '建议导出一次备份')}</span>
+                </div>
                 <div class="pill-group">
-                  <button type="button" class="btn-primary" id="btn-export-bundle">导出完整迁移包 (.clearnote.json)</button>
-                  <button type="button" class="btn-secondary" id="btn-export-md">导出今日 Markdown</button>
+                  <button type="button" class="btn-primary" id="btn-export-bundle">导出为 JSON（完整备份）</button>
+                  <button type="button" class="btn-secondary" id="btn-export-notes-md">导出全部笔记 Markdown</button>
+                  <button type="button" class="btn-secondary" id="btn-export-md">导出今日待办 MD</button>
                 </div>
                 ${exp ? `
                   <div class="migration-result" id="migration-export-result">
-                    <div style="font-weight:600;color:var(--success)">✓ 迁移包已生成（${exp.summary.lists} 清单 / ${exp.summary.tasks} 任务 / ${exp.summary.notes} 笔记 / ${exp.summary.pomodoroLog} 番茄记录）</div>
+                    <div style="font-weight:600;color:var(--success)">✓ JSON 备份已生成（${exp.summary.lists} 清单 / ${exp.summary.tasks} 任务 / ${exp.summary.notes} 笔记 / ${exp.summary.pomodoroLog} 番茄记录）</div>
                     ${exp.savedPath ? `<div>已保存到本机：<code>${escapeHtml(exp.savedPath)}</code></div>` : `<div>文件名：<code>${escapeHtml(exp.filename)}</code>（已触发浏览器下载）</div>`}
                     <div class="pill-group">
                       ${exp.savedPath ? `<button type="button" class="btn-secondary" id="btn-copy-export-path" style="height:26px;font-size:11.5px">复制路径</button>` : ''}
                       <button type="button" class="btn-secondary" id="btn-copy-export-json" style="height:26px;font-size:11.5px">复制备份 JSON</button>
+                    </div>
+                  </div>` : ''}
+                ${mdExp ? `
+                  <div class="migration-result" id="md-export-result">
+                    <div style="font-weight:600;color:var(--success)">✓ 已生成 ${mdExp.noteCount} 篇笔记的 Markdown（<code>${escapeHtml(mdExp.filename)}</code>）</div>
+                    <div class="pill-group">
+                      <button type="button" class="btn-secondary" id="btn-copy-export-md" style="height:26px;font-size:11.5px">复制全部 Markdown</button>
                     </div>
                   </div>` : ''}
 
@@ -1419,40 +1642,45 @@ function renderModal() {
                 <div class="insp-field" style="gap:5px">
                   <span class="insp-label">导入模式</span>
                   <div class="pill-group">
-                    <button type="button" class="seg-pill${ui.migrationImportMode === 'merge' ? ' active' : ''}" data-import-mode="merge">合并导入（保留已有数据）</button>
+                    <button type="button" class="seg-pill${ui.migrationImportMode === 'merge' ? ' active' : ''}" data-import-mode="merge">合并导入（按 ID 去重）</button>
                     <button type="button" class="seg-pill${ui.migrationImportMode === 'replace' ? ' active' : ''}" data-import-mode="replace">覆盖导入（先自动留备份）</button>
                   </div>
                 </div>
 
                 <div class="pill-group">
-                  <button type="button" class="btn-secondary" id="btn-import-json">选择迁移包文件</button>
+                  <button type="button" class="btn-secondary" id="btn-import-json">选择 JSON 备份文件</button>
                   <button type="button" class="btn-secondary" id="btn-toggle-paste-import">${ui.showPasteImport ? '收起粘贴框' : '粘贴 JSON 导入'}</button>
                   <input type="file" id="import-json-file" accept=".json,application/json" class="sr-only" />
                 </div>
 
                 ${canPathIo ? `
                   <div class="migration-path-row">
-                    <input type="text" class="insp-input" id="import-path-input" value="${escapeHtml(ui.importPathValue || '')}" placeholder="或输入本机迁移包绝对路径…" />
+                    <input type="text" class="insp-input" id="import-path-input" value="${escapeHtml(ui.importPathValue || '')}" placeholder="或输入本机备份文件绝对路径…" />
                     <button type="button" class="btn-secondary" id="btn-import-path" style="height:30px">路径导入</button>
                   </div>` : ''}
 
                 ${ui.showPasteImport ? `
                   <div style="display:flex;flex-direction:column;gap:6px">
-                    <textarea class="insp-textarea" id="paste-import-textarea" style="min-height:84px" placeholder="粘贴 .clearnote.json 的完整内容…">${escapeHtml(ui.pasteImportText || '')}</textarea>
+                    <textarea class="insp-textarea" id="paste-import-textarea" style="min-height:84px" placeholder="粘贴导出的 JSON 备份内容…">${escapeHtml(ui.pasteImportText || '')}</textarea>
                     <div style="display:flex;justify-content:flex-end">
                       <button type="button" class="btn-secondary" id="btn-parse-paste-import">解析并预览</button>
                     </div>
                   </div>` : ''}
 
+                ${ui.importError ? `<div class="import-error-box" id="import-error-box">⚠ ${escapeHtml(ui.importError)}</div>` : ''}
+
                 ${pend ? `
                   <div class="import-preview-card" id="import-preview-card">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
                       <strong>待导入预览：${escapeHtml(pend.filename)}</strong>
-                      <span class="migration-badge${pend.hasChecksum ? ' ok' : ''}">${pend.hasChecksum ? '含 SHA-256 校验' : '旧版 JSON'}</span>
+                      <span class="migration-badge${pend.hasChecksum ? ' ok' : ''}">${pend.hasChecksum ? '含 SHA-256 校验' : 'JSON 备份'}</span>
                     </div>
-                    <div style="color:var(--text-secondary)">
-                      内容：${pend.summary.lists} 清单 / ${pend.summary.tasks} 任务 / ${pend.summary.notes} 笔记 / ${pend.summary.pomodoroLog} 番茄记录
-                      ${pend.exportedAt ? `<br />导出时间：${escapeHtml(pend.exportedAt.slice(0, 19).replace('T', ' '))}` : ''}
+                    <div style="color:var(--text-secondary);line-height:1.55">
+                      检测到 <strong>${pend.summary.notes}</strong> 篇笔记（含 ${pend.summary.noteTodos || 0} 条待办）、<strong>${pend.summary.tasks}</strong> 条任务、${pend.summary.lists} 个清单、${pend.summary.pomodoroLog} 条番茄记录
+                      ${ui.migrationImportMode === 'merge' && pend.dedup
+                        ? `<br />去重合并预计：新增 <strong>${pend.dedup.newNotes}</strong> 篇笔记（跳过 ${pend.dedup.duplicateNotes} 篇重复 ID），新增 <strong>${pend.dedup.newTasks}</strong> 条任务（跳过 ${pend.dedup.duplicateTasks} 条重复 ID）。`
+                        : `<br />注意：覆盖模式会先在本地生成安全备份，再用导入内容替换当前数据。`}
+                      ${pend.exportedAt ? `<br />导出时间：${escapeHtml(formatBackupDateTime(pend.exportedAt))}` : ''}
                     </div>
                     <div class="pill-group" style="justify-content:flex-end">
                       <button type="button" class="btn-secondary" id="btn-cancel-import" style="height:28px">取消</button>
@@ -1479,7 +1707,109 @@ function renderModal() {
     `;
   }
 
+  if (ui.modal === 'note-organize' && ui.organizePreview) {
+    const p = ui.organizePreview;
+    const selectedCount = (p.todos || []).filter((td) => td.selected).length;
+    const hasMeta = (p.dates && p.dates.length > 0) || (p.amounts && p.amounts.length > 0);
+    return `
+      <div class="backdrop" id="modal-backdrop">
+        <div class="modal" style="max-width:540px">
+          <div class="modal-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span style="display:inline-flex;align-items:center;gap:5px">${ICONS.sparkles}一键整理预览</span>
+              <span class="org-source-badge">${escapeHtml(p.sourceLabel || '本地规则引擎')}</span>
+            </div>
+            <button type="button" class="icon-btn" id="modal-close-btn">${ICONS.x}</button>
+          </div>
+          <div class="modal-body org-preview-body">
+            <div class="org-safe-banner">仅写入「摘要」和「笔记待办」，<strong>不会修改笔记原文</strong>。</div>
+
+            <div class="insp-field">
+              <div class="org-section-head">
+                <label class="org-check-label">
+                  <input type="checkbox" class="md-checkbox" id="org-apply-summary"${p.applySummary ? ' checked' : ''} />
+                  <span class="insp-label" style="margin:0">一句话摘要</span>
+                </label>
+                ${hasMeta ? `<button type="button" class="note-mini-link" id="btn-org-append-meta">将日期/金额附注到摘要</button>` : ''}
+              </div>
+              <textarea class="insp-textarea org-summary-textarea" id="org-summary-input" rows="2" placeholder="未提取到摘要，可手动输入…">${escapeHtml(p.summary || '')}</textarea>
+            </div>
+
+            ${hasMeta ? `
+              <div class="insp-field">
+                <span class="insp-label">识别到的关键日期与金额</span>
+                <div class="org-chip-list">
+                  ${(p.dates || []).map((d) => `<span class="org-chip date">${escapeHtml(d)}</span>`).join('')}
+                  ${(p.amounts || []).map((a) => `<span class="org-chip amount">${escapeHtml(a)}</span>`).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${(p.suggestedTags || []).length > 0 ? `
+              <div class="insp-field">
+                <span class="insp-label">推荐标签（优先复用已有标签）</span>
+                <div class="org-chip-list">
+                  ${p.suggestedTags.map((tg, idx) => `
+                    <label class="org-tag-pick${tg.selected ? ' active' : ''}">
+                      <input type="checkbox" class="md-checkbox" data-org-tag-select="${idx}"${tg.selected ? ' checked' : ''} />
+                      <span>#${escapeHtml(tg.name)}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="insp-field">
+              <div class="org-section-head">
+                <span class="insp-label" style="margin:0">提取的待办事项（已选 ${selectedCount}/${(p.todos || []).length}）</span>
+                <div class="pill-group">
+                  <button type="button" class="seg-pill${p.mode === 'merge' ? ' active' : ''}" data-org-mode="merge" style="height:24px;font-size:11px;padding:0 8px">追加并去重</button>
+                  <button type="button" class="seg-pill${p.mode === 'replace' ? ' active' : ''}" data-org-mode="replace" style="height:24px;font-size:11px;padding:0 8px">替换现有待办</button>
+                </div>
+              </div>
+              ${
+                (p.todos || []).length === 0
+                  ? `<div class="org-empty">未从正文中识别出明确待办语句，确认后仅应用上方摘要设置。</div>`
+                  : `<div class="org-todos-list">
+                      ${p.todos.map((td, idx) => `
+                        <div class="org-todo-row${td.selected ? '' : ' muted'}">
+                          <input type="checkbox" class="md-checkbox" data-org-todo-select="${idx}"${td.selected ? ' checked' : ''} />
+                          <input type="text" class="org-todo-input" data-org-todo-text="${idx}" value="${escapeHtml(td.text)}" />
+                          ${td.done ? `<span class="org-done-pill">已完成</span>` : ''}
+                        </div>
+                      `).join('')}
+                    </div>`
+              }
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn-secondary" id="modal-cancel-btn">取消</button>
+            <button type="button" class="btn-primary" id="btn-confirm-organize">确认写入</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return '';
+}
+
+function renderBackupReminder() {
+  if (ui.backupReminderDismissed || ui.modal === 'settings') return '';
+  const rem = evaluateBackupReminder(ui.state);
+  if (!rem.shouldRemind) return '';
+  const msg = rem.lastBackupAt
+    ? `已超过 ${rem.daysSinceBackup} 天未备份，${rem.modifiedNotesCount} 篇笔记有新改动`
+    : `尚无备份记录，当前 ${rem.totalActiveNotes} 篇笔记建议导出本地备份`;
+  return `
+    <div class="backup-reminder-card" id="backup-reminder-card" role="status">
+      <div class="backup-reminder-text">${escapeHtml(msg)}</div>
+      <div class="backup-reminder-actions">
+        <button type="button" class="btn-primary backup-reminder-btn" id="backup-reminder-open-btn">去备份</button>
+        <button type="button" class="icon-btn note-row-action" id="backup-reminder-dismiss-btn" title="暂不提醒" aria-label="关闭备份提醒">${ICONS.x}</button>
+      </div>
+    </div>
+  `;
 }
 
 function render() {
@@ -1523,6 +1853,7 @@ function render() {
     ${renderPomoPopover()}
     ${renderCommandPalette()}
     ${renderModal()}
+    ${renderBackupReminder()}
   `;
 
   bindEvents();
@@ -1607,6 +1938,33 @@ async function exportTodayMd() {
   }
 }
 
+async function exportAllNotesMd() {
+  let markdown = '';
+  let filename = `clearnote-notes-${getLocalDateStr()}.md`;
+  let noteCount = (ui.state?.notes || []).filter((n) => !n.deletedAt).length;
+  try {
+    const sc = await invoke('sync_state', { action: 'export_notes_markdown' }, true);
+    if (sc?.markdown) {
+      markdown = sc.markdown;
+      filename = sc.filename || filename;
+      noteCount = Number.isFinite(sc.noteCount) ? sc.noteCount : noteCount;
+    }
+  } catch {
+    // Fallback to client-side formatter if needed
+  }
+  if (!markdown) {
+    markdown = formatAllNotesToMarkdown(ui.state?.notes || []);
+  }
+  ui.lastMdExportResult = { filename, noteCount, markdown };
+  try {
+    downloadFile(filename, markdown, 'text/markdown;charset=utf-8');
+  } catch {
+    // Sandboxed iframe may block downloads; copy button remains available
+  }
+  if (ui.modal === 'settings') render();
+  showToast(`已导出 ${noteCount} 篇笔记的 Markdown`);
+}
+
 function flushNoteSave(noteId, patch, immediate = false) {
   const run = async () => {
     ui.noteSaveStatus = '保存中…';
@@ -1616,6 +1974,17 @@ function flushNoteSave(noteId, patch, immediate = false) {
     ui.noteSaveStatus = '已保存';
     const stEl2 = document.getElementById('note-save-status');
     if (stEl2) stEl2.textContent = '已保存';
+    if (patch.title !== undefined || patch.content !== undefined) {
+      const savedNote = (ui.state?.notes || []).find((n) => n.id === noteId);
+      if (savedNote && ui.selectedNoteId === noteId) {
+        const nextSug = refreshNoteTagSuggestions(savedNote);
+        const sugEl = document.getElementById('note-tag-suggestions');
+        if (sugEl) {
+          sugEl.innerHTML = renderTagSuggestionsHtml(nextSug);
+          sugEl.classList.toggle('empty', nextSug.length === 0);
+        }
+      }
+    }
   };
   if (ui.noteSaveTimer) clearTimeout(ui.noteSaveTimer);
   if (immediate) run();
@@ -1623,9 +1992,14 @@ function flushNoteSave(noteId, patch, immediate = false) {
 }
 
 const EDITING_INPUT_IDS = new Set([
+  'notes-search-input',
   'note-content-input',
   'note-title-input',
   'note-tags-input',
+  'note-tag-add-input',
+  'note-summary-input',
+  'note-todo-new-input',
+  'org-summary-input',
   'quick-add-input',
   'qa-new-list-name',
   'qa-new-tag-input',
@@ -2194,19 +2568,83 @@ function bindEvents() {
     });
   });
 
-  // Notes View bindings
-  document.getElementById('notes-search-input')?.addEventListener('input', (e) => {
+  // Notes View bindings (debounced partial list re-render for smooth typing)
+  const noteSearchEl = document.getElementById('notes-search-input');
+  const scheduleNoteSearch = (immediate = false) => {
+    if (ui.noteSearchTimer) {
+      clearTimeout(ui.noteSearchTimer);
+      ui.noteSearchTimer = null;
+    }
+    const run = async () => {
+      ui.noteSemanticScores = null;
+      updateNotesListDomOnly();
+      if (ui.noteSemanticSearch && hasSemanticSearchAdapter() && ui.noteSearch.trim()) {
+        const querySnap = ui.noteSearch;
+        const baseNotes = (ui.state?.notes || []).filter((n) => (ui.view === 'trash' ? Boolean(n.deletedAt) : !n.deletedAt));
+        const semRes = await searchNotesWithSemanticOption(baseNotes, querySnap, { useSemantic: true });
+        if (ui.noteSearch === querySnap && semRes.semanticApplied) {
+          ui.noteSemanticScores = semRes.semanticScores;
+          updateNotesListDomOnly();
+        }
+      }
+    };
+    if (immediate) run();
+    else ui.noteSearchTimer = setTimeout(run, 100);
+  };
+  noteSearchEl?.addEventListener('compositionstart', () => { ui.noteSearchComposing = true; });
+  noteSearchEl?.addEventListener('compositionend', () => {
+    ui.noteSearchComposing = false;
+    ui.noteSearch = noteSearchEl.value;
+    scheduleNoteSearch(true);
+  });
+  noteSearchEl?.addEventListener('input', (e) => {
     ui.noteSearch = e.target.value;
+    const clearBtn = document.getElementById('notes-search-clear-btn');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !ui.noteSearch);
+    if (!ui.noteSearchComposing) scheduleNoteSearch(false);
+  });
+  document.getElementById('notes-search-clear-btn')?.addEventListener('click', () => {
+    ui.noteSearch = '';
+    ui.noteSemanticScores = null;
+    if (noteSearchEl) {
+      noteSearchEl.value = '';
+      noteSearchEl.focus();
+    }
+    scheduleNoteSearch(true);
+  });
+  document.getElementById('notes-semantic-toggle')?.addEventListener('click', () => {
+    if (!hasSemanticSearchAdapter()) {
+      showToast('暂未接入 AI 语义接口，当前使用本地加权排序（标题 > 标签 > 摘要/待办 > 正文）');
+      return;
+    }
+    ui.noteSemanticSearch = !ui.noteSemanticSearch;
+    render();
+    scheduleNoteSearch(true);
+  });
+  document.querySelector('[data-note-filter-all]')?.addEventListener('click', () => {
+    ui.noteFilterTag = null;
+    ui.noteOnlyUnfinishedTodos = false;
     render();
   });
-  document.getElementById('new-note-btn')?.addEventListener('click', createNewNote);
-  document.querySelectorAll('[data-select-note]').forEach((card) => {
-    card.addEventListener('click', () => {
-      ui.selectedNoteId = card.dataset.selectNote;
-      ui.mobileNoteEditing = true;
-      ui.noteSaveStatus = '已同步';
+  document.querySelector('[data-note-filter-unfinished]')?.addEventListener('click', () => {
+    ui.noteOnlyUnfinishedTodos = !ui.noteOnlyUnfinishedTodos;
+    render();
+  });
+  document.querySelectorAll('[data-note-filter-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tg = btn.dataset.noteFilterTag;
+      ui.noteFilterTag = ui.noteFilterTag === tg ? null : tg;
       render();
     });
+  });
+  document.getElementById('new-note-btn')?.addEventListener('click', createNewNote);
+  document.getElementById('notes-list-scroll')?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-select-note]');
+    if (!card) return;
+    ui.selectedNoteId = card.dataset.selectNote;
+    ui.mobileNoteEditing = true;
+    ui.noteSaveStatus = '已同步';
+    render();
   });
   document.getElementById('note-back-btn')?.addEventListener('click', () => {
     ui.mobileNoteEditing = false;
@@ -2259,14 +2697,146 @@ function bindEvents() {
     contentEl?.addEventListener('blur', () => {
       flushNoteSave(activeNote.id, { content: contentEl.value }, true);
     });
-    tagsEl?.addEventListener('change', async () => {
-      const tags = tagsEl.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-      await invoke('update_note', { id: activeNote.id, tags });
+    const tagAddEl = document.getElementById('note-tag-add-input');
+    const commitAddNoteTag = async (rawValue) => {
+      const clean = String(rawValue || '').replace(/^#/, '').trim();
+      if (!clean) return;
+      const curTags = Array.isArray(activeNote.tags) ? activeNote.tags : [];
+      if (curTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+        if (tagAddEl) tagAddEl.value = '';
+        return;
+      }
+      if (ui.dismissedAutoTags[activeNote.id]) {
+        ui.dismissedAutoTags[activeNote.id].delete(clean.toLowerCase());
+      }
+      const nextTags = [...curTags, clean];
+      if (tagAddEl) tagAddEl.value = '';
+      await invoke('update_note', { id: activeNote.id, tags: nextTags });
+      document.getElementById('note-tag-add-input')?.focus();
+    };
+    tagAddEl?.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+        e.preventDefault();
+        await commitAddNoteTag(tagAddEl.value);
+      }
+    });
+    tagAddEl?.addEventListener('blur', async () => {
+      if (tagAddEl.value.trim()) await commitAddNoteTag(tagAddEl.value);
+    });
+    document.querySelectorAll('[data-note-tag-remove]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = btn.dataset.noteTagRemove;
+        if (!ui.dismissedAutoTags[activeNote.id]) ui.dismissedAutoTags[activeNote.id] = new Set();
+        ui.dismissedAutoTags[activeNote.id].add(String(target).toLowerCase());
+        const nextTags = (activeNote.tags || []).filter((t) => t !== target);
+        await invoke('update_note', { id: activeNote.id, tags: nextTags });
+      });
+    });
+    document.getElementById('note-tag-suggestions')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-note-tag-accept]');
+      if (!btn) return;
+      await commitAddNoteTag(btn.dataset.noteTagAccept);
     });
     document.querySelectorAll('[data-note-color]').forEach((sw) => {
       sw.addEventListener('click', async () => {
         await invoke('update_note', { id: activeNote.id, color: sw.dataset.noteColor });
       });
+    });
+    const triggerOrganize = async () => {
+      const currentContent = contentEl ? contentEl.value : (activeNote.content || '');
+      const currentTitle = titleEl ? titleEl.value : (activeNote.title || '');
+      try {
+        const result = await organizeNoteWithAdapter({
+          title: currentTitle,
+          content: currentContent,
+          existingTags: activeNote.tags || [],
+          knownTags: getAllNoteKnownTags(),
+          existingTodos: activeNote.todos || [],
+        });
+        ui.organizePreview = {
+          noteId: activeNote.id,
+          summary: result.summary || '',
+          applySummary: Boolean(result.summary),
+          todos: (result.todos || []).map((td) => ({
+            id: td.id,
+            text: td.text,
+            done: Boolean(td.done),
+            selected: true,
+          })),
+          dates: result.dates || [],
+          amounts: result.amounts || [],
+          suggestedTags: (result.suggestedTags || []).map((name) => ({ name, selected: true })),
+          sourceLabel: result.sourceLabel || '本地规则引擎',
+          mode: 'merge',
+        };
+        ui.modal = 'note-organize';
+        render();
+      } catch (err) {
+        showToast(`整理失败：${err?.message || '未知错误'}`);
+      }
+    };
+    document.getElementById('note-organize-btn')?.addEventListener('click', triggerOrganize);
+    document.getElementById('note-panel-reorg-btn')?.addEventListener('click', triggerOrganize);
+    document.getElementById('note-open-todos-btn')?.addEventListener('click', () => {
+      ui.noteTodoComposerOpen = true;
+      ui.noteStructuredCollapsed = false;
+      render();
+      document.getElementById('note-todo-new-input')?.focus();
+    });
+    document.getElementById('note-structured-toggle-btn')?.addEventListener('click', () => {
+      ui.noteStructuredCollapsed = !ui.noteStructuredCollapsed;
+      render();
+    });
+    const noteSummaryEl = document.getElementById('note-summary-input');
+    if (noteSummaryEl) {
+      let savedSummary = activeNote.summary || '';
+      const commitSummary = async () => {
+        const next = noteSummaryEl.value.trim();
+        if (next === savedSummary) return;
+        savedSummary = next;
+        activeNote.summary = next;
+        await invoke('update_note', { id: activeNote.id, summary: next });
+      };
+      noteSummaryEl.addEventListener('input', () => { activeNote.summary = noteSummaryEl.value; });
+      noteSummaryEl.addEventListener('blur', commitSummary);
+      noteSummaryEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          noteSummaryEl.blur();
+        }
+      });
+    }
+    document.getElementById('note-clear-summary-btn')?.addEventListener('click', async () => {
+      await invoke('update_note', { id: activeNote.id, summary: '' });
+      showToast('已清除摘要');
+    });
+    document.querySelectorAll('[data-note-todo-toggle]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const todoId = cb.dataset.noteTodoToggle;
+        const nextTodos = (activeNote.todos || []).map((td) =>
+          td.id === todoId ? { ...td, done: cb.checked } : td
+        );
+        await invoke('update_note', { id: activeNote.id, todos: nextTodos });
+      });
+    });
+    document.querySelectorAll('[data-note-todo-delete]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const todoId = btn.dataset.noteTodoDelete;
+        const nextTodos = (activeNote.todos || []).filter((td) => td.id !== todoId);
+        await invoke('update_note', { id: activeNote.id, todos: nextTodos });
+      });
+    });
+    document.getElementById('note-todo-add-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('note-todo-new-input');
+      const text = (inp?.value || '').trim();
+      if (!text) return;
+      const nextTodos = [...(activeNote.todos || []), { id: createNoteTodoId(), text, done: false }];
+      ui.noteTodoComposerOpen = true;
+      ui.noteStructuredCollapsed = false;
+      if (inp) inp.value = '';
+      await invoke('update_note', { id: activeNote.id, todos: nextTodos });
+      document.getElementById('note-todo-new-input')?.focus();
     });
     document.getElementById('note-pin-btn')?.addEventListener('click', async () => {
       await invoke('update_note', { id: activeNote.id, pinned: !activeNote.pinned });
@@ -2277,10 +2847,20 @@ function bindEvents() {
     });
     document.getElementById('note-copy-md-btn')?.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(`# ${activeNote.title}\n\n${activeNote.content}`);
-        showToast('已复制 Markdown 内容');
+        await navigator.clipboard.writeText(formatNoteToMarkdown(activeNote));
+        showToast('已复制结构化 Markdown（含标签/摘要/待办）');
       } catch {
         showToast('当前环境不允许访问剪贴板');
+      }
+    });
+    document.getElementById('note-export-md-btn')?.addEventListener('click', () => {
+      const md = formatNoteToMarkdown(activeNote);
+      const filename = `${sanitizeExportFilename(activeNote.title)}.md`;
+      try {
+        downloadFile(filename, md, 'text/markdown;charset=utf-8');
+        showToast(`已导出：${filename}`);
+      } catch {
+        showToast('当前环境限制文件下载，请使用“复制 MD”');
       }
     });
     document.getElementById('note-send-agent-btn')?.addEventListener('click', async () => {
@@ -2566,11 +3146,106 @@ function bindEvents() {
   });
 
   // Modals
+  const closeModal = () => {
+    ui.modal = null;
+    ui.organizePreview = null;
+    render();
+  };
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
-    if (e.target.id === 'modal-backdrop') { ui.modal = null; render(); }
+    if (e.target.id === 'modal-backdrop') closeModal();
   });
-  document.getElementById('modal-close-btn')?.addEventListener('click', () => { ui.modal = null; render(); });
-  document.getElementById('modal-cancel-btn')?.addEventListener('click', () => { ui.modal = null; render(); });
+  document.getElementById('modal-close-btn')?.addEventListener('click', closeModal);
+  document.getElementById('modal-cancel-btn')?.addEventListener('click', closeModal);
+
+  // Note organize preview modal bindings
+  if (ui.modal === 'note-organize' && ui.organizePreview) {
+    const p = ui.organizePreview;
+    document.getElementById('org-apply-summary')?.addEventListener('change', (e) => {
+      p.applySummary = e.target.checked;
+    });
+    document.getElementById('org-summary-input')?.addEventListener('input', (e) => {
+      p.summary = e.target.value;
+    });
+    document.getElementById('btn-org-append-meta')?.addEventListener('click', () => {
+      const parts = [];
+      if (p.dates && p.dates.length > 0) parts.push(`日期：${p.dates.join('、')}`);
+      if (p.amounts && p.amounts.length > 0) parts.push(`金额：${p.amounts.join('、')}`);
+      if (parts.length === 0) return;
+      const suffix = `（${parts.join('；')}）`;
+      const base = (p.summary || '').trim().replace(/[。；;]+$/, '');
+      if (!base.includes(parts[0])) {
+        p.summary = `${base}${suffix}。`;
+        p.applySummary = true;
+        render();
+      }
+    });
+    document.querySelectorAll('[data-org-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        p.mode = btn.dataset.orgMode === 'replace' ? 'replace' : 'merge';
+        render();
+      });
+    });
+    document.querySelectorAll('[data-org-todo-select]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const idx = Number(cb.dataset.orgTodoSelect);
+        if (p.todos[idx]) {
+          p.todos[idx].selected = cb.checked;
+          render();
+        }
+      });
+    });
+    document.querySelectorAll('[data-org-todo-text]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.orgTodoText);
+        if (p.todos[idx]) p.todos[idx].text = inp.value;
+      });
+    });
+    document.querySelectorAll('[data-org-tag-select]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const idx = Number(cb.dataset.orgTagSelect);
+        if (p.suggestedTags && p.suggestedTags[idx]) {
+          p.suggestedTags[idx].selected = cb.checked;
+          cb.closest('.org-tag-pick')?.classList.toggle('active', cb.checked);
+        }
+      });
+    });
+    document.getElementById('btn-confirm-organize')?.addEventListener('click', async () => {
+      const targetNote = (ui.state?.notes || []).find((n) => n.id === p.noteId);
+      if (!targetNote) {
+        closeModal();
+        return;
+      }
+      const chosenTodos = (p.todos || [])
+        .filter((td) => td.selected && String(td.text || '').trim())
+        .map((td) => ({ id: td.id, text: td.text.trim(), done: Boolean(td.done) }));
+      const nextTodos = mergeOrganizedTodos(targetNote.todos || [], chosenTodos, p.mode);
+      const patch = { todos: nextTodos };
+      if (p.applySummary) {
+        patch.summary = String(p.summary || '').trim();
+      }
+      const chosenTags = (p.suggestedTags || [])
+        .filter((tg) => tg.selected && String(tg.name || '').trim())
+        .map((tg) => tg.name.trim());
+      if (chosenTags.length > 0) {
+        const curTags = Array.isArray(targetNote.tags) ? targetNote.tags : [];
+        const seenLower = new Set(curTags.map((t) => t.toLowerCase()));
+        const nextTags = [...curTags];
+        for (const tg of chosenTags) {
+          if (!seenLower.has(tg.toLowerCase())) {
+            seenLower.add(tg.toLowerCase());
+            nextTags.push(tg);
+          }
+        }
+        patch.tags = nextTags;
+      }
+      ui.modal = null;
+      ui.organizePreview = null;
+      ui.noteStructuredCollapsed = false;
+      ui.noteTodoComposerOpen = nextTodos.length > 0;
+      await invoke('update_note', { id: targetNote.id, ...patch });
+      showToast('已写入摘要、标签与待办（原文未改动）');
+    });
+  }
   document.querySelectorAll('[data-pick-list-color]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const inp = document.getElementById('list-color-input');
@@ -2610,45 +3285,64 @@ function bindEvents() {
     showToast('设置已保存');
   });
   const queuePendingImport = (filename, parsed) => {
-    const isBundle = parsed && (parsed.format === 'clearnote-migration-bundle' || (parsed.data && typeof parsed.data === 'object'));
-    const dataObj = isBundle ? parsed.data : parsed;
-    if (!dataObj || typeof dataObj !== 'object' || (!Array.isArray(dataObj.tasks) && !Array.isArray(dataObj.notes))) {
-      throw new Error('备份文件缺少有效的 tasks/notes 数据');
-    }
-    const summary = {
-      lists: Array.isArray(dataObj.lists) ? dataObj.lists.length : 0,
-      tasks: Array.isArray(dataObj.tasks) ? dataObj.tasks.length : 0,
-      notes: Array.isArray(dataObj.notes) ? dataObj.notes.length : 0,
-      pomodoroLog: Array.isArray(dataObj.pomodoroLog) ? dataObj.pomodoroLog.length : 0,
-    };
+    const validated = validateImportBackupPayload(parsed, ui.state);
+    ui.importError = '';
     ui.pendingImport = {
       filename,
       payload: parsed,
-      summary,
-      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
-      hasChecksum: Boolean(parsed.checksum),
+      summary: validated.summary,
+      dedup: validated.dedup,
+      exportedAt: validated.exportedAt,
+      hasChecksum: validated.hasChecksum,
     };
     render();
   };
 
+  document.getElementById('backup-reminder-open-btn')?.addEventListener('click', () => {
+    ui.importError = '';
+    ui.modal = 'settings';
+    render();
+  });
+  document.getElementById('backup-reminder-dismiss-btn')?.addEventListener('click', () => {
+    ui.backupReminderDismissed = true;
+    render();
+  });
+
   document.getElementById('btn-export-bundle')?.addEventListener('click', async () => {
-    const sc = await invoke('export_backup', {}, true);
-    if (sc?.exportPayload) {
-      const jsonText = JSON.stringify(sc.exportPayload, null, 2);
-      const filename = sc.filename || `clearnote-backup-${getLocalDateStr()}.clearnote.json`;
-      ui.lastExportResult = {
-        savedPath: sc.savedPath || null,
-        filename,
-        summary: sc.summary || sc.exportPayload.summary,
-        jsonText,
-      };
-      try {
-        downloadFile(filename, jsonText, 'application/json');
-      } catch {
-        // Sandboxed iframes may block programmatic downloads; savedPath & copy buttons remain available
+    try {
+      const sc = await invoke('export_backup', {}, true);
+      if (sc?.exportPayload) {
+        if (sc.state?.lists) applyStateSnapshot(sc.state);
+        ui.backupReminderDismissed = false;
+        const jsonText = JSON.stringify(sc.exportPayload, null, 2);
+        const filename = sc.filename || `clearnote-backup-${getLocalDateStr()}.clearnote.json`;
+        ui.lastExportResult = {
+          savedPath: sc.savedPath || null,
+          filename,
+          summary: sc.summary || sc.exportPayload.summary,
+          jsonText,
+        };
+        try {
+          downloadFile(filename, jsonText, 'application/json');
+        } catch {
+          // Sandboxed iframes may block programmatic downloads; savedPath & copy buttons remain available
+        }
+        render();
+        showToast(sc.savedPath ? '已导出 JSON 备份并更新备份时间' : '已生成 JSON 备份并更新备份时间');
       }
-      render();
-      showToast(sc.savedPath ? '已导出完整迁移包到本机' : '已生成完整迁移包');
+    } catch (err) {
+      showToast(`导出失败：${err?.message || '未知错误'}`);
+    }
+  });
+  document.getElementById('btn-export-notes-md')?.addEventListener('click', exportAllNotesMd);
+  document.getElementById('btn-copy-export-md')?.addEventListener('click', async () => {
+    const md = ui.lastMdExportResult?.markdown;
+    if (!md) return;
+    try {
+      await navigator.clipboard.writeText(md);
+      showToast('已复制全部笔记 Markdown');
+    } catch {
+      showToast('当前环境不允许访问剪贴板');
     }
   });
   document.getElementById('btn-copy-export-path')?.addEventListener('click', async () => {
@@ -2683,17 +3377,27 @@ function bindEvents() {
   });
   document.getElementById('import-json-file')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error('文件内容不是合法的 JSON 格式，请检查文件是否完整或已损坏');
+      }
       queuePendingImport(file.name, parsed);
     } catch (err) {
-      showToast(`解析迁移包失败：${err.message}`);
+      ui.pendingImport = null;
+      ui.importError = err?.message || '解析备份文件失败';
+      render();
+      showToast(`导入校验失败：${ui.importError}`);
     }
   });
   document.getElementById('btn-toggle-paste-import')?.addEventListener('click', () => {
     ui.showPasteImport = !ui.showPasteImport;
+    ui.importError = '';
     render();
     if (ui.showPasteImport) document.getElementById('paste-import-textarea')?.focus();
   });
@@ -2702,12 +3406,24 @@ function bindEvents() {
   });
   document.getElementById('btn-parse-paste-import')?.addEventListener('click', () => {
     const raw = (document.getElementById('paste-import-textarea')?.value ?? ui.pasteImportText ?? '').trim();
-    if (!raw) { showToast('请先粘贴迁移包 JSON 内容'); return; }
+    if (!raw) {
+      ui.importError = '请先粘贴 JSON 备份内容';
+      render();
+      return;
+    }
     try {
-      const parsed = JSON.parse(raw);
-      queuePendingImport('粘贴的迁移包 JSON', parsed);
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error('粘贴内容不是合法的 JSON 格式，请确认内容完整无截断');
+      }
+      queuePendingImport('粘贴的 JSON 备份', parsed);
     } catch (err) {
-      showToast(`JSON 格式错误：${err.message}`);
+      ui.pendingImport = null;
+      ui.importError = err?.message || 'JSON 格式无效';
+      render();
+      showToast(`导入校验失败：${ui.importError}`);
     }
   });
   document.getElementById('import-path-input')?.addEventListener('input', (e) => {
@@ -2715,36 +3431,56 @@ function bindEvents() {
   });
   document.getElementById('btn-import-path')?.addEventListener('click', async () => {
     const filePath = (document.getElementById('import-path-input')?.value ?? ui.importPathValue ?? '').trim();
-    if (!filePath) { showToast('请输入迁移包文件的本机路径'); return; }
-    const sc = await invoke('import_backup', { filePath, mode: ui.migrationImportMode });
-    if (sc?.result) {
-      ui.importPathValue = '';
-      ui.modal = null;
+    if (!filePath) {
+      ui.importError = '请输入备份文件的本机绝对路径';
       render();
-      showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
+      return;
+    }
+    try {
+      const sc = await invoke('import_backup', { filePath, mode: ui.migrationImportMode });
+      if (sc?.result) {
+        ui.importPathValue = '';
+        ui.importError = '';
+        ui.modal = null;
+        render();
+        showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
+      }
+    } catch (err) {
+      ui.importError = err?.message || '路径导入失败，请检查文件是否有效';
+      render();
+      showToast(`导入失败：${ui.importError}`);
     }
   });
   document.getElementById('btn-cancel-import')?.addEventListener('click', () => {
     ui.pendingImport = null;
+    ui.importError = '';
     render();
   });
   document.getElementById('btn-confirm-import')?.addEventListener('click', async () => {
     if (!ui.pendingImport) return;
     const payload = ui.pendingImport.payload;
     const mode = ui.migrationImportMode;
-    const sc = await invoke('sync_state', { action: 'import_data', payload: { data: payload, mode } });
-    if (sc?.result) {
-      ui.pendingImport = null;
-      ui.pasteImportText = '';
-      ui.showPasteImport = false;
-      ui.modal = null;
+    try {
+      const sc = await invoke('sync_state', { action: 'import_data', payload: { data: payload, mode } });
+      if (sc?.result) {
+        ui.pendingImport = null;
+        ui.importError = '';
+        ui.pasteImportText = '';
+        ui.showPasteImport = false;
+        ui.modal = null;
+        render();
+        showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
+      } else {
+        ui.pendingImport = null;
+        ui.importError = '';
+        ui.modal = null;
+        render();
+        showToast('备份已导入');
+      }
+    } catch (err) {
+      ui.importError = err?.message || '导入失败，现有数据未被修改';
       render();
-      showToast(`已${sc.result.mode === 'replace' ? '覆盖' : '合并'}导入（新增 ${sc.result.addedTasks} 任务 / ${sc.result.addedNotes} 笔记）`);
-    } else {
-      ui.pendingImport = null;
-      ui.modal = null;
-      render();
-      showToast('迁移包已导入');
+      showToast(`导入失败：${ui.importError}`);
     }
   });
 
@@ -2793,7 +3529,7 @@ function setupGlobalShortcuts() {
     } else if (e.key === 'Escape') {
       if (ui.draft.openPopover) { ui.draft.openPopover = null; render(); }
       else if (ui.cmdOpen) { ui.cmdOpen = false; render(); }
-      else if (ui.modal) { ui.modal = null; render(); }
+      else if (ui.modal) { ui.modal = null; ui.organizePreview = null; render(); }
       else if (ui.pomoOpen) { ui.pomoOpen = false; render(); }
       else if (ui.selectedTaskId && window.innerWidth < 1024) { ui.selectedTaskId = null; render(); }
     }

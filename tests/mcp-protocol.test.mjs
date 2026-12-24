@@ -87,6 +87,15 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     assert.ok(!htmlItem.text.includes('hostCaps.message !== false'), 'global mode must not treat omitted hostCaps.message as enabled');
     assert.ok(htmlItem.text.includes('Boolean(hostCaps && hostCaps.message)'), 'canMessageAgent should require truthy hostCaps.message');
     assert.ok(htmlItem.text.includes('btn-export-bundle'), 'board.html should include migration bundle export button');
+    assert.ok(htmlItem.text.includes('note-organize-btn'), 'board.html should include one-click organize button');
+    assert.ok(htmlItem.text.includes('note-structured-panel'), 'board.html should include structured summary/todos panel');
+    assert.ok(htmlItem.text.includes('notes-filter-bar'), 'board.html should include notes tag filter bar');
+    assert.ok(htmlItem.text.includes('notes-search-clear-btn'), 'board.html should include search clear button');
+    assert.ok(htmlItem.text.includes('notes-semantic-toggle'), 'board.html should include semantic ranking switch');
+    assert.ok(htmlItem.text.includes('note-tag-add-input'), 'board.html should include inline tag add input');
+    assert.ok(htmlItem.text.includes('btn-export-notes-md'), 'board.html should include export all notes markdown button');
+    assert.ok(htmlItem.text.includes('note-export-md-btn'), 'board.html should include single note export markdown button');
+    assert.ok(htmlItem.text.includes('backup-status-bar'), 'board.html should include backup status bar');
     assert.ok(tools.some((t) => t.name === 'export_backup'), 'export_backup MCP tool exposed');
     assert.ok(tools.some((t) => t.name === 'import_backup'), 'import_backup MCP tool exposed');
 
@@ -117,6 +126,22 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
       arguments: { title: 'MCP 测试笔记', content: '- [ ] 验证同步' },
     });
     assert.equal(noteRes.result.structuredContent.note.title, 'MCP 测试笔记');
+    const createdNoteId = noteRes.result.structuredContent.note.id;
+    assert.deepEqual(noteRes.result.structuredContent.note.todos, []);
+    assert.equal(noteRes.result.structuredContent.note.summary, '');
+
+    // update_note with summary & todos leaves content untouched
+    const updNoteRes = await srv.call('tools/call', {
+      name: 'update_note',
+      arguments: {
+        id: createdNoteId,
+        summary: '验证同步任务。',
+        todos: [{ id: 'nt_1', text: '验证同步', done: true }],
+      },
+    });
+    assert.equal(updNoteRes.result.structuredContent.note.content, '- [ ] 验证同步');
+    assert.equal(updNoteRes.result.structuredContent.note.summary, '验证同步任务。');
+    assert.deepEqual(updNoteRes.result.structuredContent.note.todos, [{ id: 'nt_1', text: '验证同步', done: true }]);
 
     const briefCall = await srv.call('tools/call', { name: 'today_brief', arguments: {} });
     assert.ok(briefCall.result.content[0].text.includes('今日待办简报'));
@@ -127,6 +152,12 @@ test('MCP stdio server speaks SEP-1865 MCP Apps protocol and persists CRUD calls
     const savedPath = expCall.result.structuredContent.savedPath;
     assert.ok(savedPath && fs.existsSync(savedPath));
     assert.ok(expCall.result.content[0].text.includes('已导出 ClearNote 完整迁移包'));
+    assert.ok(expCall.result.structuredContent.state?.settings?.lastBackupAt, 'export_backup must record lastBackupAt');
+
+    // export_notes_markdown returns formatted Markdown for all notes
+    const mdCall = await srv.call('tools/call', { name: 'sync_state', arguments: { action: 'export_notes_markdown' } });
+    assert.ok(mdCall.result.structuredContent.markdown.includes('# ClearNote 笔记导出'));
+    assert.ok(mdCall.result.structuredContent.markdown.includes('MCP 测试笔记'));
 
     const impCall = await srv.call('tools/call', {
       name: 'import_backup',

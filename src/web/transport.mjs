@@ -5,6 +5,7 @@
  *   3. 'offline':     Pure client-side store (try/catch localStorage + memory fallback)
  */
 import { getLocalDateStr, addDaysToDateStr, computeNextDueDate, parseQuickTask } from '../shared/quick-parse.mjs';
+import { formatAllNotesToMarkdown, validateImportBackupPayload } from '../shared/note-export.mjs';
 
 const OFFLINE_STORAGE_KEY = 'clearnote_todo_offline_v1';
 
@@ -172,6 +173,8 @@ function buildOfflineSeed() {
         content: '# 欢迎使用 ClearNote\n\n一个同时支持 **Google Antigravity 看板插件** 与 **独立桌面应用** 的极简效率工具。\n\n## 快速录入语法\n- `#标签` — 自动添加标签（如 `#工作`）\n- `!p1` / `!p2` / `!p3` / `!p4` — 设置优先级\n- `@今天` / `@明天` / `@下周一` / `@2026-12-31` — 设置截止日期\n- `+清单名` — 归类到清单\n- `~每天` / `~工作日` / `~每周` / `~每月` — 重复任务\n\n## 上手清单（点击可直接勾选）\n- [x] 打开 ClearNote 熟悉四视图\n- [ ] 在顶部试着录入一条带 `!p1 @今天 #测试` 的任务\n- [ ] 点击右上角 **番茄钟** 开启 25 分钟专注\n- [ ] 按 `Ctrl+K` 唤起全局命令面板',
         folder: '指南',
         tags: ['上手', '快捷键'],
+        todos: [],
+        summary: '',
         color: 'sand',
         pinned: true,
         linkedTaskIds: ['task_seed_5'],
@@ -185,6 +188,8 @@ function buildOfflineSeed() {
         content: `## 会议信息\n- 时间：${today} 14:00\n- 主题：Q1 路线图与核心体验优化\n\n## 行动项\n- [ ] 输出设计稿与核心交互验收清单\n- [ ] 补齐核心逻辑自动化单测\n- [ ] 周五前完成内部试用反馈收集`,
         folder: '工作',
         tags: ['会议', '产品'],
+        todos: [],
+        summary: '',
         color: 'sky',
         pinned: false,
         linkedTaskIds: ['task_seed_1'],
@@ -202,6 +207,7 @@ function buildOfflineSeed() {
       pomodoroMinutes: 25,
       shortBreakMinutes: 5,
       longBreakMinutes: 15,
+      lastBackupAt: null,
     },
   };
 }
@@ -256,6 +262,26 @@ function computeClientStats(state) {
 }
 
 function createOfflineEngine() {
+  const normalizeClientNoteTodos = (rawTodos) => {
+    if (!Array.isArray(rawTodos)) return [];
+    const out = [];
+    for (const item of rawTodos) {
+      if (typeof item === 'string') {
+        const text = item.trim();
+        if (text) out.push({ id: clientId('ntodo'), text, done: false });
+        continue;
+      }
+      if (!item || typeof item !== 'object') continue;
+      const text = String(item.text ?? item.title ?? '').trim();
+      if (!text) continue;
+      out.push({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : clientId('ntodo'),
+        text,
+        done: Boolean(item.done),
+      });
+    }
+    return out;
+  };
   let state;
   try {
     const saved = safeStorageGet(OFFLINE_STORAGE_KEY);
@@ -267,6 +293,50 @@ function createOfflineEngine() {
     state.revision = (state.revision || 0) + 1;
     safeStorageSet(OFFLINE_STORAGE_KEY, JSON.stringify(state));
   };
+  if (!state.settings || typeof state.settings !== 'object') {
+    state.settings = { theme: 'system', defaultView: 'all', pomodoroMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, lastBackupAt: null };
+  } else if (state.settings.lastBackupAt === undefined) {
+    state.settings.lastBackupAt = null;
+  }
+  if (Array.isArray(state?.notes)) {
+    let migrated = false;
+    const nowTs = new Date().toISOString();
+    state.notes = state.notes.map((n) => {
+      if (typeof n === 'string') {
+        migrated = true;
+        const firstLine = n.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean);
+        return {
+          id: clientId('note'),
+          title: firstLine ? firstLine.slice(0, 60) : '无标题笔记',
+          content: n,
+          folder: '',
+          tags: [],
+          todos: [],
+          summary: '',
+          color: 'default',
+          pinned: false,
+          linkedTaskIds: [],
+          createdAt: nowTs,
+          updatedAt: nowTs,
+          deletedAt: null,
+        };
+      }
+      if (!n || typeof n !== 'object') {
+        migrated = true;
+        return null;
+      }
+      if (!Array.isArray(n.todos) || typeof n.summary !== 'string' || !Array.isArray(n.tags)) {
+        migrated = true;
+      }
+      return {
+        ...n,
+        tags: Array.isArray(n.tags) ? n.tags : [],
+        todos: normalizeClientNoteTodos(n.todos),
+        summary: typeof n.summary === 'string' ? n.summary.trim() : '',
+      };
+    }).filter(Boolean);
+    if (migrated) save();
+  }
   const snap = () => ({
     ...JSON.parse(JSON.stringify(state)),
     dataFile: '浏览器本地预览（独立内存/localStorage）',
@@ -368,6 +438,8 @@ function createOfflineEngine() {
           content: args.content || '',
           folder: args.folder || '',
           tags: Array.isArray(args.tags) ? args.tags : [],
+          todos: normalizeClientNoteTodos(args.todos),
+          summary: typeof args.summary === 'string' ? args.summary.trim() : '',
           color: args.color || 'default',
           pinned: Boolean(args.pinned),
           linkedTaskIds: [],
@@ -383,6 +455,8 @@ function createOfflineEngine() {
         const note = state.notes.find((n) => n.id === args.id);
         if (!note) throw new Error('笔记不存在');
         const { id: _nid, ...patch } = args;
+        if (patch.todos !== undefined) patch.todos = normalizeClientNoteTodos(patch.todos);
+        if (patch.summary !== undefined) patch.summary = String(patch.summary ?? '').trim();
         Object.assign(note, patch, { updatedAt: ts });
         save();
         return { structuredContent: { note, state: snap() } };
@@ -492,6 +566,8 @@ function createOfflineEngine() {
           Object.assign(state.settings, p);
           save();
         } else if (args.action === 'export_data') {
+          state.settings.lastBackupAt = ts;
+          save();
           const summary = {
             lists: state.lists.length,
             tasks: state.tasks.length,
@@ -507,8 +583,19 @@ function createOfflineEngine() {
                 exportedAt: ts,
                 platform: 'browser',
                 summary,
-                data: state,
+                data: JSON.parse(JSON.stringify(state)),
               },
+              state: snap(),
+            },
+          };
+        } else if (args.action === 'export_notes_markdown') {
+          const markdown = formatAllNotesToMarkdown(state.notes);
+          const noteCount = state.notes.filter((n) => !n.deletedAt).length;
+          return {
+            structuredContent: {
+              markdown,
+              filename: `clearnote-notes-${getLocalDateStr()}.md`,
+              noteCount,
             },
           };
         } else if (args.action === 'export_today_markdown') {
@@ -517,68 +604,117 @@ function createOfflineEngine() {
           const md = [`# ClearNote 今日待办（${todayStr}）`, '', ...due.map((t) => `- [${t.status === 'done' ? 'x' : ' '}] ${t.title}`)].join('\n');
           return { structuredContent: { markdown: md } };
         } else if (args.action === 'import_data') {
-          const incoming = p.data?.data || p.data || p;
+          const rawPayload = p.data || p;
+          const validated = validateImportBackupPayload(rawPayload, state);
+          const incoming = validated.dataObj;
           const mode = p.mode === 'replace' ? 'replace' : 'merge';
-          if (incoming && Array.isArray(incoming.tasks)) {
-            let addedLists = 0;
-            let addedTasks = 0;
-            let addedNotes = 0;
-            let addedPomodoros = 0;
-            if (mode === 'merge') {
-              const listIdMap = new Map();
-              for (const l of incoming.lists || []) {
-                const byId = state.lists.find((x) => x.id === l.id);
-                const byName = state.lists.find((x) => String(x.name).trim().toLowerCase() === String(l.name).trim().toLowerCase());
-                const existing = byId || byName;
-                if (existing) listIdMap.set(l.id, existing.id);
-                else { state.lists.push(l); listIdMap.set(l.id, l.id); addedLists += 1; }
-              }
-              const taskIds = new Set(state.tasks.map((t) => t.id));
-              for (const t of incoming.tasks || []) {
-                if (!taskIds.has(t.id)) {
-                  state.tasks.push({ ...t, listId: listIdMap.get(t.listId) || t.listId || 'inbox' });
-                  taskIds.add(t.id);
-                  addedTasks += 1;
-                }
-              }
-              const noteIds = new Set(state.notes.map((n) => n.id));
-              for (const n of incoming.notes || []) {
-                if (!noteIds.has(n.id)) { state.notes.push(n); noteIds.add(n.id); addedNotes += 1; }
-              }
-              const pomoIds = new Set((state.pomodoroLog || []).map((x) => x.id));
-              for (const pm of incoming.pomodoroLog || []) {
-                if (pm && !pomoIds.has(pm.id)) { state.pomodoroLog.push(pm); pomoIds.add(pm.id); addedPomodoros += 1; }
-              }
-            } else {
-              state = JSON.parse(JSON.stringify(incoming));
-              addedLists = (state.lists || []).length;
-              addedTasks = (state.tasks || []).length;
-              addedNotes = (state.notes || []).length;
-              addedPomodoros = (state.pomodoroLog || []).length;
+          const normalizeIncomingNote = (n) => {
+            if (typeof n === 'string') {
+              const firstLine = n.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean);
+              return {
+                id: clientId('note'),
+                title: firstLine ? firstLine.slice(0, 60) : '无标题笔记',
+                content: n,
+                folder: '',
+                tags: [],
+                todos: [],
+                summary: '',
+                color: 'default',
+                pinned: false,
+                linkedTaskIds: [],
+                createdAt: ts,
+                updatedAt: ts,
+                deletedAt: null,
+              };
             }
-            save();
+            if (!n || typeof n !== 'object') return null;
             return {
-              structuredContent: {
-                result: {
-                  mode,
-                  lists: (state.lists || []).length,
-                  tasks: (state.tasks || []).length,
-                  notes: (state.notes || []).length,
-                  pomodoroLog: (state.pomodoroLog || []).length,
-                  addedLists,
-                  addedTasks,
-                  addedNotes,
-                  addedPomodoros,
-                  safetyBackupPath: null,
-                },
-                state: snap(),
-              },
+              id: typeof n.id === 'string' && n.id.trim() ? n.id : clientId('note'),
+              title: typeof n.title === 'string' && n.title.trim() ? n.title.trim() : '无标题笔记',
+              content: typeof n.content === 'string' ? n.content : '',
+              folder: typeof n.folder === 'string' ? n.folder.trim() : '',
+              tags: Array.isArray(n.tags) ? n.tags : [],
+              todos: normalizeClientNoteTodos(n.todos),
+              summary: typeof n.summary === 'string' ? n.summary.trim() : '',
+              color: typeof n.color === 'string' ? n.color : 'default',
+              pinned: Boolean(n.pinned),
+              linkedTaskIds: Array.isArray(n.linkedTaskIds) ? n.linkedTaskIds : [],
+              createdAt: typeof n.createdAt === 'string' ? n.createdAt : ts,
+              updatedAt: typeof n.updatedAt === 'string' ? n.updatedAt : ts,
+              deletedAt: typeof n.deletedAt === 'string' ? n.deletedAt : null,
             };
+          };
+          let addedLists = 0;
+          let addedTasks = 0;
+          let addedNotes = 0;
+          let addedPomodoros = 0;
+          const incLists = Array.isArray(incoming.lists) ? incoming.lists : [];
+          const incTasks = Array.isArray(incoming.tasks) ? incoming.tasks : [];
+          const incNotes = (Array.isArray(incoming.notes) ? incoming.notes : []).map(normalizeIncomingNote).filter(Boolean);
+          const incPomos = Array.isArray(incoming.pomodoroLog) ? incoming.pomodoroLog : [];
+
+          if (mode === 'merge') {
+            const listIdMap = new Map();
+            for (const l of incLists) {
+              const byId = state.lists.find((x) => x.id === l.id);
+              const byName = state.lists.find((x) => String(x.name).trim().toLowerCase() === String(l.name).trim().toLowerCase());
+              const existing = byId || byName;
+              if (existing) listIdMap.set(l.id, existing.id);
+              else { state.lists.push(l); listIdMap.set(l.id, l.id); addedLists += 1; }
+            }
+            const taskIds = new Set(state.tasks.map((t) => t.id));
+            for (const t of incTasks) {
+              if (!taskIds.has(t.id)) {
+                state.tasks.push({ ...t, listId: listIdMap.get(t.listId) || t.listId || 'inbox' });
+                taskIds.add(t.id);
+                addedTasks += 1;
+              }
+            }
+            const noteIds = new Set(state.notes.map((n) => n.id));
+            for (const n of incNotes) {
+              if (!noteIds.has(n.id)) { state.notes.push(n); noteIds.add(n.id); addedNotes += 1; }
+            }
+            const pomoIds = new Set((state.pomodoroLog || []).map((x) => x.id));
+            for (const pm of incPomos) {
+              if (pm && pm.id && !pomoIds.has(pm.id)) { state.pomodoroLog.push(pm); pomoIds.add(pm.id); addedPomodoros += 1; }
+            }
+          } else {
+            state.lists = incLists.length > 0 ? JSON.parse(JSON.stringify(incLists)) : state.lists;
+            state.tasks = JSON.parse(JSON.stringify(incTasks));
+            state.notes = JSON.parse(JSON.stringify(incNotes));
+            state.pomodoroLog = JSON.parse(JSON.stringify(incPomos));
+            if (incoming.settings && typeof incoming.settings === 'object') {
+              state.settings = { ...state.settings, ...incoming.settings };
+            }
+            addedLists = state.lists.length;
+            addedTasks = state.tasks.length;
+            addedNotes = state.notes.length;
+            addedPomodoros = state.pomodoroLog.length;
           }
+          save();
+          return {
+            structuredContent: {
+              result: {
+                mode,
+                lists: (state.lists || []).length,
+                tasks: (state.tasks || []).length,
+                notes: (state.notes || []).length,
+                pomodoroLog: (state.pomodoroLog || []).length,
+                addedLists,
+                addedTasks,
+                addedNotes,
+                addedPomodoros,
+                safetyBackupPath: null,
+              },
+              state: snap(),
+            },
+          };
         }
         return { structuredContent: { state: snap() } };
       }
       case 'export_backup': {
+        state.settings.lastBackupAt = ts;
+        save();
         const summary = {
           lists: state.lists.length,
           tasks: state.tasks.length,
@@ -592,11 +728,11 @@ function createOfflineEngine() {
           exportedAt: ts,
           platform: 'browser',
           summary,
-          data: state,
+          data: JSON.parse(JSON.stringify(state)),
         };
         const filename = `clearnote-backup-${getLocalDateStr()}.clearnote.json`;
         const bytes = new Blob([JSON.stringify(exportPayload, null, 2)]).size;
-        return { structuredContent: { savedPath: null, filename, bytes, summary, exportPayload } };
+        return { structuredContent: { savedPath: null, filename, bytes, summary, exportPayload, state: snap() } };
       }
       case 'import_backup': {
         throw new Error('离线预览模式不支持从本机路径直接读取，请使用“选择迁移包文件”或“粘贴 JSON 导入”。');

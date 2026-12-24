@@ -228,6 +228,20 @@ export const TOOL_DEFINITIONS = [
         content: { type: 'string' },
         folder: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
+        summary: { type: 'string' },
+        todos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              text: { type: 'string' },
+              done: { type: 'boolean' },
+            },
+            required: ['text'],
+            additionalProperties: false,
+          },
+        },
         color: { type: 'string', enum: ['default', 'sand', 'sage', 'sky', 'rose'] },
         pinned: { type: 'boolean' },
       },
@@ -237,7 +251,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'update_note',
-    description: '更新指定 Markdown 笔记的内容、标题、置顶状态、颜色或标签。',
+    description: '更新指定 Markdown 笔记的内容、标题、摘要、笔记待办、置顶状态、颜色或标签。',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -247,6 +261,20 @@ export const TOOL_DEFINITIONS = [
         content: { type: 'string' },
         folder: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
+        summary: { type: 'string' },
+        todos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              text: { type: 'string' },
+              done: { type: 'boolean' },
+            },
+            required: ['text'],
+            additionalProperties: false,
+          },
+        },
         color: { type: 'string', enum: ['default', 'sand', 'sage', 'sky', 'rose'] },
         pinned: { type: 'boolean' },
         linkedTaskIds: { type: 'array', items: { type: 'string' } },
@@ -319,6 +347,7 @@ export const TOOL_DEFINITIONS = [
             'update_settings',
             'export_data',
             'export_backup_file',
+            'export_notes_markdown',
             'export_today_markdown',
             'import_data',
             'import_backup_file',
@@ -577,13 +606,23 @@ export function createToolExecutor(store) {
               msg = '已保存设置';
               break;
             case 'export_data':
-              result = store.exportData();
+              result = store.exportData({ recordBackup: true });
               msg = '已导出完整迁移包';
-              return textResult(msg, { exportPayload: result });
+              return textResult(msg, { exportPayload: result, state: store.getState() });
             case 'export_backup_file':
               result = store.exportBackupToFile(payload.outputDir || null);
               msg = `已导出完整迁移包到：${result.savedPath}`;
-              return textResult(msg, result);
+              return textResult(msg, { ...result, state: store.getState() });
+            case 'export_notes_markdown': {
+              const markdown = store.exportAllNotesMarkdown();
+              const noteCount = store.getState().notes.filter((n) => !n.deletedAt).length;
+              const filename = `clearnote-notes-${getLocalDateStr()}.md`;
+              return textResult(`已生成 ${noteCount} 篇笔记的 Markdown 导出文件`, {
+                markdown,
+                filename,
+                noteCount,
+              });
+            }
             case 'export_today_markdown':
               result = store.exportTodayMarkdown();
               msg = '已生成今日待办 Markdown';
@@ -605,7 +644,7 @@ export function createToolExecutor(store) {
           const res = store.exportBackupToFile(args?.outputDir || null);
           return textResult(
             `已导出 ClearNote 完整迁移包：${res.savedPath}（${res.summary.lists} 清单 / ${res.summary.tasks} 任务 / ${res.summary.notes} 笔记 / ${res.summary.pomodoroLog} 番茄记录）`,
-            res
+            { ...res, state: store.getState() }
           );
         }
         case 'import_backup': {

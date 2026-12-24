@@ -8,6 +8,7 @@ import {
   computeNextDueDate,
   parseQuickTask,
 } from './quick-parse.mjs';
+import { formatAllNotesToMarkdown } from './note-export.mjs';
 
 const DATA_VERSION = 1;
 const VALID_STATUSES = new Set(['todo', 'in_progress', 'done']);
@@ -232,6 +233,8 @@ function buildDefaultSeed(nowDate = new Date()) {
 > 提示：在预览模式下直接勾选复选框，Markdown 源文件会自动保存更新。`,
         folder: '指南',
         tags: ['上手', '快捷键'],
+        todos: [],
+        summary: '',
         color: 'sand',
         pinned: true,
         linkedTaskIds: ['task_seed_5'],
@@ -257,6 +260,8 @@ function buildDefaultSeed(nowDate = new Date()) {
 - [ ] 周五前完成内部试用反馈收集`,
         folder: '工作',
         tags: ['会议', '产品'],
+        todos: [],
+        summary: '',
         color: 'sky',
         pinned: false,
         linkedTaskIds: ['task_seed_1'],
@@ -280,6 +285,7 @@ function buildDefaultSeed(nowDate = new Date()) {
       pomodoroMinutes: 25,
       shortBreakMinutes: 5,
       longBreakMinutes: 15,
+      lastBackupAt: null,
     },
   };
 }
@@ -313,6 +319,81 @@ function normalizeSubtasks(subtasks) {
       title: s.title.trim(),
       done: Boolean(s.done),
     }));
+}
+
+function normalizeNoteTodos(todos) {
+  if (!Array.isArray(todos)) return [];
+  const out = [];
+  for (const item of todos) {
+    if (typeof item === 'string') {
+      const text = item.trim();
+      if (text) out.push({ id: makeId('ntodo'), text, done: false });
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    const text = String(item.text ?? item.title ?? '').trim();
+    if (!text) continue;
+    out.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('ntodo'),
+      text,
+      done: Boolean(item.done),
+    });
+  }
+  return out;
+}
+
+function normalizeNote(rawNote) {
+  const ts = nowIso();
+  if (typeof rawNote === 'string') {
+    const firstLine = rawNote
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, '').trim())
+      .find(Boolean);
+    return {
+      id: makeId('note'),
+      title: firstLine ? firstLine.slice(0, 60) : '无标题笔记',
+      content: rawNote,
+      folder: '',
+      tags: [],
+      todos: [],
+      summary: '',
+      color: 'default',
+      pinned: false,
+      linkedTaskIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+      deletedAt: null,
+    };
+  }
+  if (!rawNote || typeof rawNote !== 'object') return null;
+  const hasId = typeof rawNote.id === 'string' && rawNote.id.trim();
+  return {
+    id: hasId ? rawNote.id : makeId('note'),
+    title: typeof rawNote.title === 'string' && rawNote.title.trim() ? rawNote.title.trim() : '无标题笔记',
+    content: typeof rawNote.content === 'string' ? rawNote.content : '',
+    folder: typeof rawNote.folder === 'string' ? rawNote.folder.trim() : '',
+    tags: normalizeTags(rawNote.tags),
+    todos: normalizeNoteTodos(rawNote.todos),
+    summary: typeof rawNote.summary === 'string' ? rawNote.summary.trim() : '',
+    color: VALID_NOTE_COLORS.has(rawNote.color) ? rawNote.color : 'default',
+    pinned: Boolean(rawNote.pinned),
+    linkedTaskIds: Array.isArray(rawNote.linkedTaskIds) ? rawNote.linkedTaskIds.filter((x) => typeof x === 'string') : [],
+    createdAt: typeof rawNote.createdAt === 'string' ? rawNote.createdAt : ts,
+    updatedAt: typeof rawNote.updatedAt === 'string' ? rawNote.updatedAt : ts,
+    deletedAt: typeof rawNote.deletedAt === 'string' ? rawNote.deletedAt : null,
+  };
+}
+
+function needsNotesMigration(rawNotes) {
+  if (!Array.isArray(rawNotes)) return false;
+  return rawNotes.some((n) => {
+    if (typeof n === 'string') return true;
+    if (!n || typeof n !== 'object') return true;
+    if (typeof n.id !== 'string' || !n.id.trim()) return true;
+    if (!Array.isArray(n.todos)) return true;
+    if (typeof n.summary !== 'string') return true;
+    return n.todos.some((td) => !td || typeof td !== 'object' || typeof td.id !== 'string' || typeof td.text !== 'string' || typeof td.done !== 'boolean');
+  });
 }
 
 function normalizeState(raw) {
@@ -366,31 +447,23 @@ function normalizeState(raw) {
     : [];
 
   const notes = Array.isArray(data.notes)
-    ? data.notes
-        .filter((n) => n && typeof n.id === 'string')
-        .map((n) => ({
-          id: n.id,
-          title: typeof n.title === 'string' && n.title.trim() ? n.title.trim() : '无标题笔记',
-          content: typeof n.content === 'string' ? n.content : '',
-          folder: typeof n.folder === 'string' ? n.folder.trim() : '',
-          tags: normalizeTags(n.tags),
-          color: VALID_NOTE_COLORS.has(n.color) ? n.color : 'default',
-          pinned: Boolean(n.pinned),
-          linkedTaskIds: Array.isArray(n.linkedTaskIds) ? n.linkedTaskIds.filter((x) => typeof x === 'string') : [],
-          createdAt: typeof n.createdAt === 'string' ? n.createdAt : nowIso(),
-          updatedAt: typeof n.updatedAt === 'string' ? n.updatedAt : nowIso(),
-          deletedAt: typeof n.deletedAt === 'string' ? n.deletedAt : null,
-        }))
+    ? data.notes.map((n) => normalizeNote(n)).filter(Boolean)
     : [];
 
   const pomodoroLog = Array.isArray(data.pomodoroLog) ? data.pomodoroLog.slice(-500) : [];
   const rawSettings = data.settings && typeof data.settings === 'object' ? data.settings : {};
+  const rawLastBackup = rawSettings.lastBackupAt;
+  const lastBackupAt =
+    typeof rawLastBackup === 'string' && Number.isFinite(Date.parse(rawLastBackup))
+      ? new Date(Date.parse(rawLastBackup)).toISOString()
+      : null;
   const settings = {
     theme: VALID_THEMES.has(rawSettings.theme) ? rawSettings.theme : 'system',
     defaultView: VALID_VIEWS.has(rawSettings.defaultView) ? rawSettings.defaultView : 'all',
     pomodoroMinutes: Math.min(120, Math.max(1, Number(rawSettings.pomodoroMinutes) || 25)),
     shortBreakMinutes: Math.min(60, Math.max(1, Number(rawSettings.shortBreakMinutes) || 5)),
     longBreakMinutes: Math.min(60, Math.max(1, Number(rawSettings.longBreakMinutes) || 15)),
+    lastBackupAt,
   };
 
   return {
@@ -441,8 +514,12 @@ export class ClearNoteStore {
     try {
       const text = fs.readFileSync(this.dataFile, 'utf8');
       const parsed = JSON.parse(text);
+      const shouldMigrateNotes = needsNotesMigration(parsed?.notes);
       this._state = normalizeState(parsed);
       this._lastStatKey = key;
+      if (shouldMigrateNotes) {
+        this._writeAtomic();
+      }
       return true;
     } catch (err) {
       if (!this._state) {
@@ -869,6 +946,8 @@ export class ClearNoteStore {
         (n) =>
           n.title.toLowerCase().includes(q) ||
           n.content.toLowerCase().includes(q) ||
+          (n.summary || '').toLowerCase().includes(q) ||
+          (n.todos || []).some((td) => (td.text || '').toLowerCase().includes(q)) ||
           n.tags.some((tg) => tg.toLowerCase().includes(q)) ||
           n.folder.toLowerCase().includes(q)
       );
@@ -890,6 +969,8 @@ export class ClearNoteStore {
         content: typeof input.content === 'string' ? input.content : '',
         folder: typeof input.folder === 'string' ? input.folder.trim() : '',
         tags: normalizeTags(input.tags),
+        todos: normalizeNoteTodos(input.todos),
+        summary: typeof input.summary === 'string' ? input.summary.trim() : '',
         color: VALID_NOTE_COLORS.has(input.color) ? input.color : 'default',
         pinned: Boolean(input.pinned),
         linkedTaskIds: Array.isArray(input.linkedTaskIds) ? input.linkedTaskIds.filter((x) => typeof x === 'string') : [],
@@ -910,6 +991,8 @@ export class ClearNoteStore {
       if (patch.content !== undefined) note.content = String(patch.content);
       if (patch.folder !== undefined) note.folder = String(patch.folder).trim();
       if (patch.tags !== undefined) note.tags = normalizeTags(patch.tags);
+      if (patch.todos !== undefined) note.todos = normalizeNoteTodos(patch.todos);
+      if (patch.summary !== undefined) note.summary = String(patch.summary ?? '').trim();
       if (patch.color !== undefined && VALID_NOTE_COLORS.has(patch.color)) note.color = patch.color;
       if (patch.pinned !== undefined) note.pinned = Boolean(patch.pinned);
       if (patch.linkedTaskIds !== undefined && Array.isArray(patch.linkedTaskIds)) {
@@ -1106,6 +1189,12 @@ export class ClearNoteStore {
       if (patch.longBreakMinutes !== undefined) {
         s.longBreakMinutes = Math.min(60, Math.max(1, Number(patch.longBreakMinutes) || 15));
       }
+      if (patch.lastBackupAt !== undefined) {
+        s.lastBackupAt =
+          typeof patch.lastBackupAt === 'string' && Number.isFinite(Date.parse(patch.lastBackupAt))
+            ? new Date(Date.parse(patch.lastBackupAt)).toISOString()
+            : null;
+      }
       return structuredClone(s);
     });
   }
@@ -1137,8 +1226,17 @@ export class ClearNoteStore {
     }
   }
 
-  exportData() {
+  exportData({ recordBackup = true } = {}) {
     this._reloadIfChanged();
+    const ts = nowIso();
+    if (recordBackup) {
+      if (!this._state.settings || typeof this._state.settings !== 'object') {
+        this._state.settings = {};
+      }
+      this._state.settings.lastBackupAt = ts;
+      this._state.revision = (this._state.revision || 0) + 1;
+      this._writeAtomic();
+    }
     const data = structuredClone(this._state);
     const checksum = crypto
       .createHash('sha256')
@@ -1148,7 +1246,7 @@ export class ClearNoteStore {
       format: 'clearnote-migration-bundle',
       app: 'clearnote-todo',
       version: DATA_VERSION,
-      exportedAt: nowIso(),
+      exportedAt: ts,
       platform: process.platform,
       checksum,
       summary: {
@@ -1159,6 +1257,11 @@ export class ClearNoteStore {
       },
       data,
     };
+  }
+
+  exportAllNotesMarkdown(nowDate = new Date()) {
+    this._reloadIfChanged();
+    return formatAllNotesToMarkdown(this._state.notes, nowDate);
   }
 
   exportBackupToFile(customDir = null) {
@@ -1205,13 +1308,22 @@ export class ClearNoteStore {
   }
 
   verifyImportPayload(payload) {
-    if (!payload || typeof payload !== 'object') {
-      throw new Error('无效的备份文件内容');
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('备份文件格式无效：根节点必须是 JSON 对象');
     }
-    const isBundle = payload.format === 'clearnote-migration-bundle' || (payload.data && typeof payload.data === 'object');
+    const isBundle = payload.format === 'clearnote-migration-bundle' || (payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data));
     const incomingRaw = isBundle ? payload.data : payload;
-    if (!incomingRaw || typeof incomingRaw !== 'object' || (!Array.isArray(incomingRaw.tasks) && !Array.isArray(incomingRaw.notes))) {
-      throw new Error('备份文件缺少有效的 tasks/notes 数据');
+    if (!incomingRaw || typeof incomingRaw !== 'object' || Array.isArray(incomingRaw)) {
+      throw new Error('备份文件缺少有效的数据对象（data）');
+    }
+    if (incomingRaw.tasks === undefined && incomingRaw.notes === undefined) {
+      throw new Error('备份文件格式不匹配：缺少 notes 或 tasks 数据');
+    }
+    if (incomingRaw.tasks !== undefined && !Array.isArray(incomingRaw.tasks)) {
+      throw new Error('备份文件损坏：tasks 字段必须是数组');
+    }
+    if (incomingRaw.notes !== undefined && !Array.isArray(incomingRaw.notes)) {
+      throw new Error('备份文件损坏：notes 字段必须是数组');
     }
     if (typeof payload.checksum === 'string' && payload.checksum.length > 0 && payload.data) {
       const actual = crypto

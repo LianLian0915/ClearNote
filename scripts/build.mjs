@@ -43,6 +43,18 @@ function build() {
     path.join(pluginLib, 'quick-parse.mjs')
   );
   fs.copyFileSync(
+    path.join(ROOT, 'src', 'shared', 'note-organizer.mjs'),
+    path.join(pluginLib, 'note-organizer.mjs')
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'src', 'shared', 'note-search.mjs'),
+    path.join(pluginLib, 'note-search.mjs')
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'src', 'shared', 'note-export.mjs'),
+    path.join(pluginLib, 'note-export.mjs')
+  );
+  fs.copyFileSync(
     path.join(ROOT, 'src', 'shared', 'store.mjs'),
     path.join(pluginLib, 'store.mjs')
   );
@@ -55,6 +67,9 @@ function build() {
   const css = fs.readFileSync(path.join(ROOT, 'src', 'web', 'styles.css'), 'utf8');
   const jsFiles = [
     path.join(ROOT, 'src', 'shared', 'quick-parse.mjs'),
+    path.join(ROOT, 'src', 'shared', 'note-organizer.mjs'),
+    path.join(ROOT, 'src', 'shared', 'note-search.mjs'),
+    path.join(ROOT, 'src', 'shared', 'note-export.mjs'),
     path.join(ROOT, 'src', 'web', 'markdown.mjs'),
     path.join(ROOT, 'src', 'web', 'transport.mjs'),
     path.join(ROOT, 'src', 'web', 'app.mjs'),
@@ -83,7 +98,7 @@ function build() {
 
   const boardKb = (Buffer.byteLength(boardHtml, 'utf8') / 1024).toFixed(1);
   const quickKb = (fs.statSync(quickOut).size / 1024).toFixed(1);
-  console.log(`Built plugin/lib/ (quick-parse.mjs, store.mjs, mcp-core.mjs)`);
+  console.log(`Built plugin/lib/ (quick-parse.mjs, note-organizer.mjs, note-search.mjs, note-export.mjs, store.mjs, mcp-core.mjs)`);
   console.log(`Built plugin/ui/board.html (${boardKb} KB)`);
   console.log(`Built plugin/ui/quick-card.html (${quickKb} KB)`);
 }
